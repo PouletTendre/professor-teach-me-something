@@ -23,7 +23,7 @@ Conçu pour corriger le défaut classique des cours générés par IA (un long b
 ### Méthode recommandée (CLI universelle)
 
 ```bash
-npx skills add <votre-compte>/professor-teach-me-something
+npx skills add PouletTendre/professor-teach-me-something
 ```
 
 ### Installation manuelle (git clone / copie)
