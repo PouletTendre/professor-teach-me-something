@@ -60,4 +60,4 @@ Une fois l'arbre vidé et validé, écrire `<course_dir>/MISSION.md` en restant 
 - {Sujets connexes explicitement écartés pour préserver la progression}
 ```
 
-**Critère de fin :** `MISSION.md` est concis, concret et validé par l'utilisateur avant d'entrer en Phase 2.
+**Critère de fin :** une fois la frontière de l'arbre vide, écrire `<course_dir>/MISSION.md` de façon concise et enchaîner **directement** sur la Phase 2 (le résumé de la mission sera confirmé en même temps que le programme chapitre par chapitre lors de l'unique validation).

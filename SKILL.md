@@ -20,6 +20,7 @@ Tous les chemins internes ci-dessous (`references/...`, `resources/...`, `script
 - **Schémas sans plafond** : dessiner chaque fois qu'un visuel clarifie mieux qu'un paragraphe, sans limite arbitraire de nombre par chapitre. Découper un schéma complexe au-delà de ~9 nœuds.
 - **Double cohérence** : rédaction séquentielle nourrie par les récaps des chapitres précédents, puis passe de cohérence globale et glossaire unifié.
 - **Sources primaires** : appuyer le cours sur des références fiables consignées dans `RESOURCES.md`.
+- **Présentation directe dans le chat** : `MISSION.md`, `RESOURCES.md`, `syllabus.md` et `GLOSSARY.md` sont les outils de travail internes du professeur. L'utilisateur ne doit jamais avoir à ouvrir ces fichiers sur disque pour valider. Garder la plomberie technique (dossiers créés, copies de gabarits, vérifications qui réussissent) silencieuse ; ne mentionner l'environnement que si une décision de l'utilisateur est requise (ex. Playwright ou LaTeX absent).
 
 ## Détection des capacités (avant de démarrer)
 
@@ -49,7 +50,7 @@ Avant d'initialiser le cours, vérifier silencieusement l'environnement local :
 
 Lire `references/interview.md` et mener l'entretien par rounds jusqu'à vider la frontière de l'arbre de décisions.
 
-**Critère de fin :** chaque branche pédagogique est tranchée, `<course_dir>/MISSION.md` est écrit et validé par l'utilisateur.
+**Critère de fin :** chaque branche pédagogique est tranchée, `<course_dir>/MISSION.md` est écrit, et tu enchaînes **directement** sur la Phase 2 sans étape intermédiaire de validation de fichier.
 
 ## Phase 2 — Sources primaires, Programme et Glossaire
 
@@ -57,9 +58,12 @@ Lire `references/syllabus-contract.md`, puis exécuter dans l'ordre :
 
 1. **Recherche de sources** : si l'agent dispose d'un accès web ou d'un outil de recherche, réunir des sources primaires fiables ; sinon, s'appuyer sur les références documentées fournies par l'utilisateur ou signaler explicitement les lacunes dans `RESOURCES.md`. Écrire `<course_dir>/RESOURCES.md`.
 2. **Programme & Glossaire** : concevoir `<course_dir>/syllabus.md` (progression, prérequis, hors-périmètre par chapitre, plan visuel sans plafond de schémas, exercices de rappel actif et d'entrelacement, fiche mémo, ressource recommandée) et initialiser `<course_dir>/GLOSSARY.md`.
-3. **Gate de validation humain (obligatoire)** : présenter `MISSION.md`, `RESOURCES.md` et `syllabus.md` à l'utilisateur. Attendre son accord explicite ou ses ajustements avant de lancer la Phase 3.
+3. **Présentation & validation directe dans le chat** : suivre exactement le gabarit de la section 5 de `references/syllabus-contract.md` :
+   - Afficher directement dans ta réponse : (1) un rappel en 3–4 lignes de l'objectif, du fil rouge et du hors-périmètre, (2) le **programme complet chapitre par chapitre** (titre, notions clés et objectif concret de chaque chapitre, lisible sans ouvrir `syllabus.md`), et (3) si pertinent, 2–3 points clés issus des sources récentes.
+   - Ne **pas** demander à l'utilisateur de valider `RESOURCES.md` ni `GLOSSARY.md` (mentionner en une ligne discrète en fin de message que les sources, le glossaire et le plan des schémas sont prêts en coulisses, avec liens cliquables facultatifs).
+   - Conclure par une question directe demandant si le découpage et la progression conviennent ou s'il faut ajuster certains chapitres avant de lancer la rédaction.
 
-**Critère de fin :** l'utilisateur a approuvé le programme et le plan des chapitres.
+**Critère de fin :** l'utilisateur a approuvé le programme présenté dans le chat.
 
 ## Phases 3 & 4 — Orchestration adaptative
 

@@ -93,3 +93,32 @@ _Note d'ambiguïté_ : {Optionnel — sens précis retenu ici si le domaine empl
 - **Concepts à réactiver dans les prochains chapitres** : (pour les exercices espacés/entrelacés)
 - **Nouveaux termes ajoutés à `GLOSSARY.md`** : ...
 ```
+
+---
+
+## 5. Présentation du programme dans le chat (Gate de validation)
+
+L'utilisateur valide ce qu'il lit **dans la conversation**, sans jamais avoir à ouvrir les fichiers internes. Présenter le programme selon ce gabarit lisible :
+
+```markdown
+Voici la proposition de programme pour **{Sujet}** :
+
+- **Objectif** : {1 phrase}
+- **Fil rouge** : {1 phrase}
+- **Hors périmètre** : {ce qui est volontairement écarté}
+
+*(Si pertinent : 2 à 3 points clés issus des sources récentes, ex. mise à jour d'un programme officiel.)*
+
+### Programme détaillé ({N} chapitres)
+
+*(Grouper par grandes parties si le cours dépasse 8 chapitres. Chaque chapitre a sa propre ligne/puce — ne jamais tasser plusieurs chapitres sur une même ligne, ni afficher d'identifiants internes `ch01-fig03`, de termes du glossaire ou de logs d'initialisation de dossiers.)*
+
+- **Chapitre 1 — {Titre}** : {notions clés} — *À la fin du chapitre : {objectif concret en 1 phrase}.*
+- **Chapitre 2 — {Titre}** : {notions clés} — *À la fin du chapitre : {objectif concret en 1 phrase}.*
+...
+
+---
+*(En coulisses : les sources vérifiées, le glossaire et le plan détaillé des schémas sont prêts dans `RESOURCES.md`, `GLOSSARY.md` et `syllabus.md` — facultatifs si tu veux les consulter.)*
+
+Est-ce que ce découpage et cette progression te conviennent, ou veux-tu modifier/déplacer des chapitres avant que je lance la rédaction complète ?
+```
