@@ -153,4 +153,4 @@ Voici la proposition de programme pour **{Sujet}** :
 Est-ce que ce découpage et cette progression te conviennent, ou veux-tu modifier certains chapitres avant que je finalise le **Contrat de cours** pour le **Skill de production** ?
 ```
 
-Une fois le programme approuvé (et `syllabus.md`, `GLOSSARY.md`, `course.json` mis à jour si des retouches ont été demandées), terminer systématiquement par la consigne de passation définie à l'étape 5 de `SKILL.md` : inviter l'utilisateur à ouvrir un **nouveau terminal** sur un **modèle plus léger** de son choix et afficher la commande exacte `/professor-write-it <course_dir>` prête à copier-coller.
+Une fois le programme approuvé (et `syllabus.md`, `GLOSSARY.md`, `course.json` mis à jour si des retouches ont été demandées), appliquer l'étape 5 de `SKILL.md` pour la passation vers le **Skill de production** (`professor-write-it`).

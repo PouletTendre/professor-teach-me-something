@@ -48,6 +48,7 @@ Tous les environnements acceptent un titre optionnel entre crochets : `\begin{de
 | `attention` | Piège classique, erreur à éviter | Filet gauche `AccentColor`, fond `AccentTint` |
 | `aretenir` | Synthèse des points clés | Cadre fin ardoise, fond `PaperTint` |
 | `exercice` | Énoncé numéroté par chapitre (titre neutre) | Compteur automatique `Exercice N.M` |
+| `synthese` | Problème transversal d'annexe (sans indice de chapitre) | Compteur autonome `S1`, `S2`... (`\ProfTitleSynthese`) |
 | `fichememo` | Fiche de révision rapide (1 bloc compact) | Filet renforcé `InkColor`, fond `PaperTint` |
 
 ### Environnements et macros des 7 mécanismes scientifiques
@@ -70,16 +71,16 @@ Tous les environnements acceptent un titre optionnel entre crochets : `\begin{de
 - **`fr`** : `\usepackage[french]{babel}`, libellés français (`Intuition`, `Définition`, `Rappel de réactivation`, `Pré-test --- Essayez avant de lire`, `Exemple à compléter`, `Cas contrastif`, `Stop \& Explique`, `Confiance : Su / Hésité / À revoir`), et **Grille de révision espacée** (`J+1`, `J+3`, `J+7`, `J+21`).
 - **`en`** : `\usepackage[english]{babel}`, libellés anglais (`Intuition`, `Definition`, `Reactivation Recall`, `Pre-test --- Try Before Reading`, `Faded Example --- Fill In`, `Contrastive Case`, `Stop \& Explain`, `Confidence: Got it / Hesitated / Review`), et grille (`D+1`, `D+3`, `D+7`, `D+21`).
 
-Ne pas recharger `babel` ni redéfinir ces titres dans les chapitres.
+Les chapitres et annexes emploient directement les environnements et macros de `preamble.tex`, qui centralise `babel` et l'ensemble des libellés localisés.
 
 ## 4. Structure de `appendix-synthesis.tex` et `solutions/synthesis-sol.tex`
 
 - **`appendix-synthesis.tex`** est inclus par `\include{appendix-synthesis}` dans `main.tex` :
   - Commencer par `\chapter*{...}`, `\addcontentsline{toc}{chapter}{...}` et `\markboth{...}{...}` (localisé selon `language`, ex. `Annexe de synthèse entrelacée` en `fr` ou `Interleaved Synthesis Appendix` en `en`).
-  - Contenir 4 à 6 blocs `\begin{exercice}[<titre neutre sans indice de chapitre>] ... \metacogcheck \end{exercice}`.
-  - Ne jamais inclure `\documentclass`, `\begin{document}` ni `\end{document}`.
+  - Contenir 4 à 6 blocs `\begin{synthese}[<titre neutre sans indice de chapitre>] ... \metacogcheck \end{synthese}` (compteur autonome `S1..Sk`, indépendant du dernier chapitre).
+  - Rédiger uniquement le corps de l'annexe : `main.tex` fournit seul `\documentclass`, le préambule et l'enveloppe `\begin{document}...\end{document}`.
 - **`solutions/synthesis-sol.tex`** est appelé par `\input{solutions/synthesis-sol.tex}` à l'intérieur d'une `\section*{...}` dans `appendix-solutions.tex` :
-  - Structurer uniquement par `\subsection*{...}` (un par problème transversal), sans `\chapter`, `\documentclass` ni `\begin{document}`.
+  - Structurer uniquement par `\subsection*{...}` (un par problème transversal), car `appendix-solutions.tex` porte le `\chapter*{...}` et `main.tex` l'enveloppe du document.
 
 ## 5. Figures, tableaux, listes et renvois
 
@@ -97,9 +98,7 @@ Ne pas recharger `babel` ni redéfinir ces titres dans les chapitres.
 - **Listes (`enumitem`)** : `itemize` et `enumerate` (avec options `leftmargin=...`, `itemsep=...` si besoin).
 - **Labels cohérents** : `chap:ch01`, `sec:ch01-nom`, `fig:ch01-01`, `tab:ch01-01`, `ex:ch01-01`, `eq:ch01-01`. Toute cible `\ref{...}` / `\eqref{...}` doit correspondre à un `\label{...}` existant, et tout `\includegraphics` doit pointer vers un fichier non vide (vérifié par `course_cli.py verify`).
 
-## 6. Hygiène LaTeX et compilation (`course_cli.py`)
+## 6. Hygiène rédactionnelle des fragments LaTeX
 
 - Échapper `_`, `%`, `&`, `#` dans le texte normal (`\_`, `\%`, `\&`, `\#`) ; laisser une ligne vide entre paragraphes au lieu d'utiliser `\\`.
-- Ne jamais placer `\documentclass`, `\usepackage`, `\begin{document}` ou `\end{document}` dans `chapters/ch*.tex`, `solutions/*.tex` ou `appendix-synthesis.tex`.
-- `course_cli.py verify <course_dir> --json` contrôle mécaniquement accolades, environnements `\begin`/`\end`, paires `\label`/`\ref`, images et termes `_À éviter_` de `GLOSSARY.md`.
-- `course_cli.py compile <course_dir> --json` compile `main.tex` et les `chapters/*-standalone.tex` via `lualatex`, `xelatex`, `pdflatex` ou `tectonic`, ou génère `BUILD.md` (instructions locales + Overleaf) si `latex_engine == none`.
+- Rédiger dans `chapters/ch*.tex`, `solutions/*.tex` et `appendix-synthesis.tex` uniquement des fragments inclus : `main.tex` et `chapters/chapter-standalone.tex` portent seuls `\documentclass`, `\usepackage{...}` et `\begin{document}...\end{document}`.

@@ -319,6 +319,9 @@ class TestProductionSkillPackaging(unittest.TestCase):
             "verify" in lowered and "assemble" in lowered and "compile" in lowered,
             "SKILL.md must delegate verify, assemble, and compile to course_cli.py",
         )
+        # Progressive disclosure: voice-sample.md must only be disclosed conditionally inside style_pass
+        before_stage_4 = text.split("Passe style", 1)[0]
+        self.assertNotIn("voice-sample.md", before_stage_4)
 
     def test_lesson_pedagogy_covers_seven_mechanisms_and_hybrid_diagrams(self) -> None:
         self.assertTrue(LESSON_PEDAGOGY_MD.is_file(), f"Missing {LESSON_PEDAGOGY_MD}")
@@ -351,6 +354,7 @@ class TestProductionSkillPackaging(unittest.TestCase):
             "solutions/ch{nn}-{slug}-sol.tex",
             "appendix-synthesis.tex",
             "solutions/synthesis-sol.tex",
+            "synthese",
             "tikz",
             "pgfplots",
             "diagram-design",
@@ -378,6 +382,7 @@ class TestProductionSkillPackaging(unittest.TestCase):
             "attention",
             "aretenir",
             "exercice",
+            "synthese",
             "fichememo",
             "reactivation",
             "pretest",
@@ -570,6 +575,13 @@ class TestProductionSkillPackaging(unittest.TestCase):
             "build_course.py micro-coherence pass must read only recaps and ~25-line chapter boundaries",
         )
 
+        # Config parity: course.json is the single source of truth for chapters/language,
+        # and build_standalone_chapters overrides forward --no-standalone to course_cli.py
+        self.assertNotIn('args.get("chapters")', source)
+        self.assertNotIn('args.get("language")', source)
+        self.assertIn("--no-standalone", source)
+        self.assertIn("synthese", source)
+
     def test_manifest_schema_parity_between_skills(self) -> None:
         contract = SYLLABUS_CONTRACT_MD.read_text(encoding="utf-8")
         json_blocks = re.findall(r"```json\s*\n(.*?)\n```", contract, re.DOTALL)
@@ -723,6 +735,10 @@ class TestRepositoryFinalLayoutAndReadme(unittest.TestCase):
         ]
         for token in required_tokens:
             self.assertIn(token, lowered, f"README.md must document {token!r}")
+
+        # Must respect GLOSSARY.md canonical term 'Dossier de cours' (never 'projet .tex')
+        self.assertNotIn("projet `.tex`", lowered)
+        self.assertNotIn("le projet `.tex`", lowered)
 
     def test_readme_has_no_broken_local_links_or_stale_root_paths(self) -> None:
         readme_path = REPO_ROOT / "README.md"

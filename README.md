@@ -14,7 +14,7 @@ Le dépôt suit une séparation stricte entre le **Skill de cadrage** (`professo
    - Ne charge aucune plomberie LaTeX, de schémas ou de compilation.
 2. **Skill de production ([`professor-write-it`](skills/professor-write-it/SKILL.md))** :
    - Consomme uniquement un **Dossier de cours** déjà validé (`course.json` et les 4 fichiers du Contrat de cours).
-   - Fabrique en une passe l'intégralité du **Manuel imprimable** A4 (`main.pdf` + PDF autonomes `chapters/*-standalone.pdf`, ou projet `.tex` + `BUILD.md` prêt pour Overleaf), gère l'ajout ultérieur de chapitres bonus et délègue toute la mécanique déterministe à Python.
+   - Fabrique en une passe l'intégralité du **Manuel imprimable** A4 (`main.pdf` + PDF autonomes `chapters/*-standalone.pdf`, ou sources `.tex` du **Dossier de cours** + `BUILD.md` prêt pour Overleaf), gère l'ajout ultérieur de chapitres bonus et délègue toute la mécanique déterministe à Python.
 
 Séparer ces deux rôles permet d'utiliser un modèle à fort raisonnement uniquement pour cadrer le programme, puis de basculer vers un modèle plus léger et plus rapide pour toute la phase de fabrication.
 
@@ -123,7 +123,7 @@ Les deux skills fonctionnent **sans aucune dépendance obligatoire**. Le **Skill
 
 | Capacité | Si présente (mode optimal) | Si absente (repli automatique) |
 |---|---|---|
-| **Compilateur LaTeX** | Détection auto : `lualatex`, `xelatex`, `pdflatex` ou `tectonic` → `main.pdf` + `chapters/*-standalone.pdf`. | Génère tout le projet `.tex` vérifié + `BUILD.md` prêt pour compilation locale ou import 1 clic dans **Overleaf**. |
+| **Compilateur LaTeX** | Détection auto : `lualatex`, `xelatex`, `pdflatex` ou `tectonic` → `main.pdf` + `chapters/*-standalone.pdf`. | Génère toutes les sources `.tex` vérifiées du **Dossier de cours** + `BUILD.md` prêt pour compilation locale ou import 1 clic dans **Overleaf**. |
 | **Skill `diagram-design` + Playwright** | Schémas complexes en HTML/SVG exportés en PNG `@3x` transparent (via Playwright) ou en SVG (sans Playwright). | Schémas tracés directement en **TikZ / PGFPlots** natif avec la palette éditoriale sobre de `preamble.tex`. |
 | **Skill `humanizer`** | **Passe style** en *File mode* sur chaque chapitre, ses corrigés et `appendix-synthesis.tex` (désactivable via `style_pass`). | Procédure autonome en 4 étapes et checklist anti-tics IA intégrées dans [`skills/professor-write-it/references/voice-sample.md`](skills/professor-write-it/references/voice-sample.md). |
 | **Orchestration** | `run_workflow` (Antigravity) ou sous-agents natifs (`invoke_subagent`) avec parallélisme par chapitre. | Exécution séquentielle dans le contexte principal en s'appuyant sur `recaps/`. |

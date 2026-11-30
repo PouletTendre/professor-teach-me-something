@@ -197,16 +197,23 @@ Appliquez le parcours sur le graphe du chapitre~\ref{chap:ch01} (exercice~\ref{e
             r"""\chapter*{Annexe de synthèse entrelacée}
 \addcontentsline{toc}{chapter}{Annexe de synthèse entrelacée}
 
-\begin{exercice}[Problème transversal]
+\begin{synthese}[Problème transversal]\label{syn:01}
 Choisir une représentation et trouver un plus court chemin en nombre d'arêtes.
 
 \metacogcheck
-\end{exercice}
+\end{synthese}
+
+\begin{synthese}[Optimisation de parcours]\label{syn:02}
+Comparer l'exploration en largeur et en profondeur sur un graphe orienté.
+
+\metacogcheck
+\end{synthese}
 """,
             encoding="utf-8",
         )
         (solutions_dir / "synthesis-sol.tex").write_text(
-            r"\textbf{Problème transversal.} Utiliser une liste d'adjacence et un parcours en largeur." + "\n",
+            r"\textbf{Problème~\ref{syn:01}.} Utiliser une liste d'adjacence et un parcours en largeur." + "\n\n"
+            r"\textbf{Problème~\ref{syn:02}.} Adapter le choix selon la profondeur attendue." + "\n",
             encoding="utf-8",
         )
 
@@ -268,6 +275,7 @@ class TestCourseCliInit(unittest.TestCase):
                 "attention",
                 "aretenir",
                 "exercice",
+                "synthese",
                 "fichememo",
                 "reactivation",
                 "pretest",
@@ -283,6 +291,7 @@ class TestCourseCliInit(unittest.TestCase):
             for fr_label in (
                 "Définition",
                 "À retenir",
+                "Problème de synthèse",
                 "Fiche mémo",
                 "Rappel de réactivation",
                 "Pré-test",
@@ -319,6 +328,7 @@ class TestCourseCliInit(unittest.TestCase):
                 "Contrastive Case",
                 "Stop",
                 "Exercise",
+                "Synthesis Problem",
                 "Got it",
                 "Hesitated",
                 "Review",
@@ -422,6 +432,27 @@ class TestCourseCliAssemble(unittest.TestCase):
             self.assertFalse((course_dir / "chapters" / "ch01-fondamentaux-standalone.tex").exists())
             self.assertFalse((course_dir / "chapters" / "ch02-parcours-standalone.tex").exists())
 
+    def test_assemble_respects_no_standalone_and_standalone_cli_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-override-no"
+            write_course_fixture(course_dir, language="fr", build_standalone=True)
+            self.assertEqual(run_cli(["init", str(course_dir), "--engine", "none"]).returncode, 0)
+
+            proc_no = run_cli(["assemble", str(course_dir), "--no-standalone", "--json"])
+            self.assertEqual(proc_no.returncode, 0, proc_no.stderr)
+            self.assertEqual(json.loads(proc_no.stdout)["standalone_files"], [])
+            self.assertFalse((course_dir / "chapters" / "ch01-fondamentaux-standalone.tex").exists())
+
+            comp_none = run_cli(["compile", str(course_dir), "--engine", "none", "--no-standalone", "--json"])
+            self.assertEqual(comp_none.returncode, 0, comp_none.stderr)
+            self.assertNotIn("-standalone.tex", (course_dir / "BUILD.md").read_text(encoding="utf-8"))
+
+            if DETECTED_LATEX_ENGINE is not None:
+                comp_real = run_cli(["compile", str(course_dir), "--engine", "auto", "--no-standalone", "--json"])
+                self.assertEqual(comp_real.returncode, 0, comp_real.stderr)
+                self.assertEqual(json.loads(comp_real.stdout)["standalone_pdfs"], [])
+                self.assertFalse((course_dir / "chapters" / "ch01-fondamentaux-standalone.pdf").exists())
+
 
 class TestCourseCliCompile(unittest.TestCase):
     """Black-box tests for `course_cli.py compile`."""
@@ -445,6 +476,22 @@ class TestCourseCliCompile(unittest.TestCase):
             build_text = build_md.read_text(encoding="utf-8")
             for expected in ("Overleaf", "main.tex", "lualatex", "pdflatex", "tectonic", ".zip"):
                 self.assertIn(expected, build_text)
+
+    def test_compile_fails_when_main_tex_is_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-unassembled"
+            write_course_fixture(course_dir, language="fr")
+            self.assertEqual(run_cli(["init", str(course_dir), "--engine", "none"]).returncode, 0)
+
+            for engine_arg in ("none", "auto"):
+                with self.subTest(engine=engine_arg):
+                    proc = run_cli(["compile", str(course_dir), "--engine", engine_arg, "--json"])
+                    self.assertNotEqual(proc.returncode, 0)
+                    payload = json.loads(proc.stdout)
+                    self.assertEqual(payload["status"], "error")
+                    self.assertTrue(payload["errors"], f"Expected structured error for missing main.tex: {payload}")
+                    self.assertIn("main.tex", payload["errors"][0]["message"])
+            self.assertFalse((course_dir / "BUILD.md").exists())
 
     @unittest.skipIf(DETECTED_LATEX_ENGINE is None, "No local LaTeX engine installed on PATH")
     def test_compile_real_latex_french_and_english_produce_pdfs(self) -> None:
@@ -483,6 +530,15 @@ class TestCourseCliCompile(unittest.TestCase):
                 sa2_pdf = course_dir / "chapters" / "ch02-parcours-standalone.pdf"
                 self.assertTrue(sa1_pdf.is_file() and sa1_pdf.stat().st_size > 1000)
                 self.assertTrue(sa2_pdf.is_file() and sa2_pdf.stat().st_size > 1000)
+
+                # Synthesis problems must NOT carry the last chapter's number (2.1 / 2.2)
+                syn_aux_path = course_dir / "appendix-synthesis.aux"
+                if syn_aux_path.is_file():
+                    aux_text = syn_aux_path.read_text(encoding="utf-8", errors="replace")
+                    self.assertIn(r"\newlabel{syn:01}{{S1}", aux_text)
+                    self.assertIn(r"\newlabel{syn:02}{{S2}", aux_text)
+                    self.assertNotIn(r"\newlabel{syn:01}{{2.", aux_text)
+                    self.assertNotIn(r"\newlabel{syn:02}{{2.", aux_text)
 
     @unittest.skipIf(DETECTED_LATEX_ENGINE is None, "No local LaTeX engine installed on PATH")
     def test_compile_reports_structured_failure_on_broken_tex(self) -> None:
