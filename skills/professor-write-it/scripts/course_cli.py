@@ -2,9 +2,11 @@
 """Deterministic build CLI (zero LLM tokens) for professor-write-it.
 
 Subcommands:
-  init <course_dir>      Detect environment, create build directories, localize preamble.
-  assemble <course_dir>  Generate main.tex, appendices, spaced grid, and standalone wrappers.
-  compile <course_dir>   Compile main.tex & standalone PDFs, or write BUILD.md if engine=none.
+  init <course_dir>             Detect environment, create build directories, localize preamble.
+  assemble <course_dir>         Generate main.tex, appendices, spaced grid, and standalone wrappers.
+  compile <course_dir>          Compile main.tex & standalone PDFs, or write BUILD.md if engine=none.
+  verify <course_dir>           Check LaTeX structure, cross-references, images, and glossary terms.
+  export-diagrams <course_dir>  Batch-export HTML diagrams via diagram-design (PNG @3x or SVG).
 """
 
 from __future__ import annotations
@@ -1129,6 +1131,652 @@ def cmd_compile(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     return (0 if ok else 1), report
 
 
+# ---------------------------------------------------------------------------
+# Verification helpers (`verify`)
+# ---------------------------------------------------------------------------
+
+_VERBATIM_ENVS = ("verbatim", "verbatim*", "lstlisting", "lstlisting*")
+_VERBATIM_BEGIN_RE = re.compile(r"\\begin\{(" + "|".join(re.escape(e) for e in _VERBATIM_ENVS) + r")\}")
+_VERB_CMD_RE = re.compile(r"\\verb\*?(?![A-Za-z@])")
+
+
+def _count_preceding_backslashes(text: str, idx: int) -> int:
+    """Count consecutive backslashes immediately before `idx`."""
+    count = 0
+    pos = idx - 1
+    while pos >= 0 and text[pos] == "\\":
+        count += 1
+        pos -= 1
+    return count
+
+
+def _blank_preserving_newlines(segment: str) -> str:
+    """Replace every non-newline character in `segment` with a space to preserve line numbers."""
+    return re.sub(r"[^\n]", " ", segment)
+
+
+def strip_comments_and_verbatim(text: str) -> str:
+    """Strip `%` comments and the contents of `verbatim`/`lstlisting`/`\\verb` preserving line numbers."""
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch == "%" and _count_preceding_backslashes(text, i) % 2 == 0:
+            newline_pos = text.find("\n", i)
+            if newline_pos == -1:
+                out.append(" " * (n - i))
+                break
+            out.append(" " * (newline_pos - i))
+            i = newline_pos
+            continue
+
+        if ch == "\\" and _count_preceding_backslashes(text, i) % 2 == 0:
+            verb_begin = _VERBATIM_BEGIN_RE.match(text, i)
+            if verb_begin:
+                env_name = verb_begin.group(1)
+                end_marker = f"\\end{{{env_name}}}"
+                end_pos = text.find(end_marker, verb_begin.end())
+                out.append(verb_begin.group(0))
+                if end_pos == -1:
+                    out.append(_blank_preserving_newlines(text[verb_begin.end() :]))
+                    break
+                out.append(_blank_preserving_newlines(text[verb_begin.end() : end_pos]))
+                out.append(end_marker)
+                i = end_pos + len(end_marker)
+                continue
+
+            verb_cmd = _VERB_CMD_RE.match(text, i)
+            if verb_cmd and verb_cmd.end() < n and text[verb_cmd.end()] != "\n":
+                delim = text[verb_cmd.end()]
+                close_pos = text.find(delim, verb_cmd.end() + 1)
+                line_end = text.find("\n", verb_cmd.end() + 1)
+                if close_pos != -1 and (line_end == -1 or close_pos < line_end):
+                    out.append(" " * (close_pos + 1 - i))
+                    i = close_pos + 1
+                    continue
+
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def collect_course_tex_files(course_dir: Path) -> list[Path]:
+    """Collect all course `.tex` sources (`main.tex`, `appendix-*.tex`, `chapters/*.tex`, `solutions/*.tex`)."""
+    candidates: list[Path] = []
+    main_tex = course_dir / "main.tex"
+    if main_tex.is_file():
+        candidates.append(main_tex)
+
+    candidates.extend(sorted(course_dir.glob("appendix-*.tex")))
+
+    chapters_dir = course_dir / "chapters"
+    if chapters_dir.is_dir():
+        for tex in sorted(chapters_dir.glob("*.tex")):
+            if tex.name == "chapter-standalone.tex":
+                continue
+            candidates.append(tex)
+
+    solutions_dir = course_dir / "solutions"
+    if solutions_dir.is_dir():
+        candidates.extend(sorted(solutions_dir.glob("*.tex")))
+
+    seen: set[Path] = set()
+    ordered: list[Path] = []
+    for path in candidates:
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            ordered.append(path)
+    return ordered
+
+
+_ENV_CMD_RE = re.compile(r"\\(begin|end)\s*\{([^{}\s]+)\}")
+_LABEL_DEF_RE = re.compile(r"\\label\s*\{([^{}]+)\}")
+_CROSS_REF_RE = re.compile(r"\\(ref|eqref|pageref|autoref|Cref|cref)\*?\s*\{([^{}]+)\}")
+
+
+def check_braces(sanitized_text: str, rel_path: str) -> list[dict[str, Any]]:
+    """Detect unbalanced `{` / `}` braces in comment- and verbatim-stripped LaTeX."""
+    anomalies: list[dict[str, Any]] = []
+    brace_stack: list[int] = []
+    line = 1
+    for idx, ch in enumerate(sanitized_text):
+        if ch == "\n":
+            line += 1
+            continue
+        if ch in "{}" and _count_preceding_backslashes(sanitized_text, idx) % 2 == 0:
+            if ch == "{":
+                brace_stack.append(line)
+            elif not brace_stack:
+                anomalies.append(
+                    {
+                        "file": rel_path,
+                        "line": line,
+                        "type": "unbalanced_brace",
+                        "message": "Unexpected closing brace '}' with no matching '{'",
+                    }
+                )
+            else:
+                brace_stack.pop()
+
+    for open_line in brace_stack:
+        anomalies.append(
+            {
+                "file": rel_path,
+                "line": open_line,
+                "type": "unbalanced_brace",
+                "message": f"Unclosed opening brace '{{' opened at line {open_line}",
+            }
+        )
+    return anomalies
+
+
+def check_environments(sanitized_text: str, rel_path: str) -> list[dict[str, Any]]:
+    """Detect unclosed or mismatched `\\begin{env}` / `\\end{env}` pairs."""
+    anomalies: list[dict[str, Any]] = []
+    env_stack: list[tuple[str, int]] = []
+    for match in _ENV_CMD_RE.finditer(sanitized_text):
+        if _count_preceding_backslashes(sanitized_text, match.start()) % 2 != 0:
+            continue
+        kind = match.group(1)
+        env_name = match.group(2)
+        line = sanitized_text[: match.start()].count("\n") + 1
+        if kind == "begin":
+            env_stack.append((env_name, line))
+        else:
+            if not env_stack:
+                anomalies.append(
+                    {
+                        "file": rel_path,
+                        "line": line,
+                        "type": "mismatched_environment",
+                        "message": f"Unexpected \\end{{{env_name}}} with no matching \\begin{{{env_name}}}",
+                    }
+                )
+            else:
+                top_env, top_line = env_stack.pop()
+                if top_env != env_name:
+                    anomalies.append(
+                        {
+                            "file": rel_path,
+                            "line": line,
+                            "type": "mismatched_environment",
+                            "message": (
+                                f"Mismatched environment: expected \\end{{{top_env}}} "
+                                f"(opened at line {top_line}), found \\end{{{env_name}}}"
+                            ),
+                        }
+                    )
+
+    for env_name, open_line in env_stack:
+        anomalies.append(
+            {
+                "file": rel_path,
+                "line": open_line,
+                "type": "unclosed_environment",
+                "message": f"Unclosed environment \\begin{{{env_name}}} opened at line {open_line}",
+            }
+        )
+    return anomalies
+
+
+def extract_defined_labels(sanitized_text: str) -> set[str]:
+    """Collect all `\\label{...}` names from sanitized LaTeX source."""
+    labels: set[str] = set()
+    for match in _LABEL_DEF_RE.finditer(sanitized_text):
+        if _count_preceding_backslashes(sanitized_text, match.start()) % 2 != 0:
+            continue
+        name = match.group(1).strip()
+        if name:
+            labels.add(name)
+    return labels
+
+
+def check_cross_references(
+    sanitized_text: str,
+    rel_path: str,
+    defined_labels: set[str],
+) -> list[dict[str, Any]]:
+    """Detect cross-references pointing to labels absent from the course sources."""
+    anomalies: list[dict[str, Any]] = []
+    for match in _CROSS_REF_RE.finditer(sanitized_text):
+        if _count_preceding_backslashes(sanitized_text, match.start()) % 2 != 0:
+            continue
+        cmd_name = match.group(1)
+        raw_targets = match.group(2)
+        line = sanitized_text[: match.start()].count("\n") + 1
+        targets = [t.strip() for t in raw_targets.split(",") if t.strip()]
+        for target in targets:
+            if target not in defined_labels:
+                anomalies.append(
+                    {
+                        "file": rel_path,
+                        "line": line,
+                        "type": "missing_label",
+                        "message": f"Undefined cross-reference \\{cmd_name}{{{target}}} (missing \\label{{{target}}})",
+                    }
+                )
+    return anomalies
+
+
+_IMAGE_EXTENSIONS = (".png", ".pdf", ".jpg", ".jpeg", ".svg")
+_INCLUDEGRAPHICS_CMD_RE = re.compile(r"\\includegraphics\*?(?![A-Za-z@])")
+_GRAPHICSPATH_RE = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^{}]*\}\s*)+)\}")
+
+
+def _skip_ws(text: str, pos: int) -> int:
+    while pos < len(text) and text[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _read_delimited(text: str, pos: int, open_ch: str, close_ch: str) -> tuple[str, int] | None:
+    """Read a balanced `{...}` or `[...]` group starting at `pos`."""
+    if pos >= len(text) or text[pos] != open_ch:
+        return None
+    depth = 0
+    i = pos
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == open_ch and _count_preceding_backslashes(text, i) % 2 == 0:
+            depth += 1
+        elif ch == close_ch and _count_preceding_backslashes(text, i) % 2 == 0:
+            depth -= 1
+            if depth == 0:
+                return text[pos + 1 : i], i + 1
+        i += 1
+    return None
+
+
+def extract_graphicspaths(sanitized_text: str, base_dir: Path) -> list[Path]:
+    """Extract search directories from `\\graphicspath{{...}{...}}` directives."""
+    paths: list[Path] = []
+    for match in _GRAPHICSPATH_RE.finditer(sanitized_text):
+        if _count_preceding_backslashes(sanitized_text, match.start()) % 2 != 0:
+            continue
+        for entry in re.findall(r"\{([^{}]+)\}", match.group(1)):
+            cleaned = entry.strip()
+            if cleaned:
+                paths.append((base_dir / cleaned).resolve())
+    return paths
+
+
+def iter_includegraphics_targets(sanitized_text: str) -> list[tuple[int, str]]:
+    """Return `(line_number, image_path)` for every `\\includegraphics` call."""
+    results: list[tuple[int, str]] = []
+    for match in _INCLUDEGRAPHICS_CMD_RE.finditer(sanitized_text):
+        if _count_preceding_backslashes(sanitized_text, match.start()) % 2 != 0:
+            continue
+        pos = _skip_ws(sanitized_text, match.end())
+        if pos < len(sanitized_text) and sanitized_text[pos] == "[":
+            opt = _read_delimited(sanitized_text, pos, "[", "]")
+            if opt is None:
+                continue
+            pos = _skip_ws(sanitized_text, opt[1])
+        arg = _read_delimited(sanitized_text, pos, "{", "}")
+        if arg is None:
+            continue
+        target = arg[0].strip()
+        if target:
+            line = sanitized_text[: match.start()].count("\n") + 1
+            results.append((line, target))
+    return results
+
+
+def check_includegraphics(
+    sanitized_text: str,
+    tex_path: Path,
+    course_dir: Path,
+    extra_search_dirs: list[Path],
+) -> list[dict[str, Any]]:
+    """Verify every `\\includegraphics` target resolves to an existing non-empty file."""
+    rel_path = str(tex_path.relative_to(course_dir))
+    search_dirs: list[Path] = []
+    for d in [course_dir, tex_path.parent, course_dir / "figures", *extra_search_dirs]:
+        resolved = d.resolve()
+        if resolved not in search_dirs:
+            search_dirs.append(resolved)
+
+    anomalies: list[dict[str, Any]] = []
+    for line, raw_target in iter_includegraphics_targets(sanitized_text):
+        target_path = Path(raw_target)
+        candidates: list[Path] = []
+        bases = [Path("/")] if target_path.is_absolute() else search_dirs
+        suffixes = ("",) if target_path.suffix else ("", *_IMAGE_EXTENSIONS)
+
+        for base in bases:
+            joined = target_path if target_path.is_absolute() else base / target_path
+            for ext in suffixes:
+                cand = joined if not ext else Path(f"{joined}{ext}")
+                if cand not in candidates:
+                    candidates.append(cand)
+
+        existing = [c for c in candidates if c.is_file()]
+        if not existing:
+            anomalies.append(
+                {
+                    "file": rel_path,
+                    "line": line,
+                    "type": "missing_image",
+                    "message": f"Missing image file referenced by \\includegraphics: {raw_target}",
+                }
+            )
+            continue
+
+        if not any(c.stat().st_size > 0 for c in existing):
+            anomalies.append(
+                {
+                    "file": rel_path,
+                    "line": line,
+                    "type": "empty_image",
+                    "message": f"Empty (0-byte) image file referenced by \\includegraphics: {raw_target}",
+                }
+            )
+    return anomalies
+
+
+_GLOSSARY_TERM_RE = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*\s*:?\s*(.*)$")
+_GLOSSARY_AVOID_RE = re.compile(r"^_(?:À éviter|Avoid)_\s*:\s*(.+)$", re.IGNORECASE)
+
+# Commands whose arguments are code/paths/identifiers rather than prose
+_STRIP_TWO_ARG_CMDS = {"setcounter", "markboth"}
+_STRIP_THREE_ARG_CMDS = {"addcontentsline"}
+_STRIP_ONE_ARG_CMDS = {
+    "texttt",
+    "url",
+    "label",
+    "ref",
+    "eqref",
+    "pageref",
+    "autoref",
+    "cref",
+    "Cref",
+    "input",
+    "include",
+    "begin",
+    "end",
+    "usepackage",
+    "documentclass",
+    "graphicspath",
+    "includegraphics",
+    "href",
+}
+_STRIP_CMD_RE = re.compile(r"\\([A-Za-z@]+)\*?")
+
+
+def extract_glossary_avoid_terms(course_dir: Path) -> list[tuple[str, str]]:
+    """Parse `(avoid_term, canonical_term)` pairs from `<course_dir>/GLOSSARY.md`."""
+    glossary_path = course_dir / "GLOSSARY.md"
+    if not glossary_path.is_file():
+        return []
+
+    pairs: list[tuple[str, str]] = []
+    current_canonical = ""
+    for raw in glossary_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        avoid_match = _GLOSSARY_AVOID_RE.match(stripped)
+        if avoid_match:
+            raw_avoid = avoid_match.group(1)
+            for piece in re.split(r"[,;]", raw_avoid):
+                cleaned = piece.strip().strip("`\"'*_")
+                if not cleaned or (cleaned.startswith("{") and cleaned.endswith("}")):
+                    continue
+                pairs.append((cleaned, current_canonical))
+            continue
+        term_match = _GLOSSARY_TERM_RE.match(stripped)
+        if term_match:
+            current_canonical = term_match.group(1).strip()
+    return pairs
+
+
+def extract_latex_prose(sanitized_text: str) -> str:
+    """Strip non-prose LaTeX commands, arguments, labels, refs, paths, and `\\texttt` preserving line numbers."""
+    chars = list(sanitized_text)
+    n = len(sanitized_text)
+    i = 0
+    while i < n:
+        if sanitized_text[i] == "\\" and _count_preceding_backslashes(sanitized_text, i) % 2 == 0:
+            m = _STRIP_CMD_RE.match(sanitized_text, i)
+            if m:
+                cmd = m.group(1)
+                if cmd in _STRIP_ONE_ARG_CMDS or cmd in _STRIP_TWO_ARG_CMDS or cmd in _STRIP_THREE_ARG_CMDS:
+                    pos = _skip_ws(sanitized_text, m.end())
+                    while pos < n and sanitized_text[pos] == "[":
+                        opt = _read_delimited(sanitized_text, pos, "[", "]")
+                        if opt is None:
+                            break
+                        pos = _skip_ws(sanitized_text, opt[1])
+                    arg_count = 3 if cmd in _STRIP_THREE_ARG_CMDS else (2 if cmd in _STRIP_TWO_ARG_CMDS else 1)
+                    end_pos = m.end()
+                    for _ in range(arg_count):
+                        arg = _read_delimited(sanitized_text, pos, "{", "}")
+                        if arg is None:
+                            break
+                        end_pos = arg[1]
+                        pos = _skip_ws(sanitized_text, end_pos)
+                    for k in range(i, end_pos):
+                        if chars[k] != "\n":
+                            chars[k] = " "
+                    i = end_pos
+                    continue
+                # Generic macro name (e.g. \textbf, \section): blank only the command token
+                for k in range(i, m.end()):
+                    chars[k] = " "
+                i = m.end()
+                continue
+        i += 1
+
+    prose = "".join(chars)
+    # Replace remaining structural braces with spaces while keeping newlines intact
+    return prose.replace("{", " ").replace("}", " ")
+
+
+def check_glossary_terms(
+    sanitized_text: str,
+    rel_path: str,
+    avoid_terms: list[tuple[str, str]],
+) -> list[dict[str, Any]]:
+    """Detect forbidden `_À éviter_` / `_Avoid_` glossary terms appearing in LaTeX prose."""
+    if not avoid_terms or Path(rel_path).name == "appendix-glossary.tex":
+        return []
+
+    prose = extract_latex_prose(sanitized_text)
+    anomalies: list[dict[str, Any]] = []
+    for avoid_term, canonical in avoid_terms:
+        parts = [re.escape(p) for p in avoid_term.split()]
+        if not parts:
+            continue
+        pattern = re.compile(r"(?<!\w)" + r"\s+".join(parts) + r"(?!\w)", re.IGNORECASE)
+        for match in pattern.finditer(prose):
+            line = prose[: match.start()].count("\n") + 1
+            preferred = f" (preferred: '{canonical}')" if canonical else ""
+            anomalies.append(
+                {
+                    "file": rel_path,
+                    "line": line,
+                    "type": "forbidden_glossary_term",
+                    "message": f"Forbidden glossary term '{match.group(0)}' used in prose{preferred}",
+                }
+            )
+    return anomalies
+
+
+def cmd_verify(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Verify structural integrity, cross-references, images, and glossary compliance."""
+    course_dir = Path(args.course_dir).resolve()
+    if not course_dir.is_dir():
+        raise CliError(f"Course directory does not exist: {course_dir}")
+
+    tex_files = collect_course_tex_files(course_dir)
+    avoid_terms = extract_glossary_avoid_terms(course_dir)
+    anomalies: list[dict[str, Any]] = []
+    checked_files: list[str] = []
+    sanitized_docs: list[tuple[Path, str, str]] = []
+    defined_labels: set[str] = set()
+    graphics_search_dirs: list[Path] = []
+
+    preamble_path = course_dir / "preamble.tex"
+    if preamble_path.is_file():
+        preamble_san = strip_comments_and_verbatim(preamble_path.read_text(encoding="utf-8", errors="replace"))
+        graphics_search_dirs.extend(extract_graphicspaths(preamble_san, course_dir))
+
+    for tex_path in tex_files:
+        rel_path = str(tex_path.relative_to(course_dir))
+        checked_files.append(rel_path)
+        raw_text = tex_path.read_text(encoding="utf-8", errors="replace")
+        sanitized = strip_comments_and_verbatim(raw_text)
+        sanitized_docs.append((tex_path, rel_path, sanitized))
+        defined_labels.update(extract_defined_labels(sanitized))
+        graphics_search_dirs.extend(extract_graphicspaths(sanitized, tex_path.parent))
+
+    for tex_path, rel_path, sanitized in sanitized_docs:
+        anomalies.extend(check_braces(sanitized, rel_path))
+        anomalies.extend(check_environments(sanitized, rel_path))
+        anomalies.extend(check_cross_references(sanitized, rel_path, defined_labels))
+        anomalies.extend(check_includegraphics(sanitized, tex_path, course_dir, graphics_search_dirs))
+        anomalies.extend(check_glossary_terms(sanitized, rel_path, avoid_terms))
+
+    ok = len(anomalies) == 0
+    report = {
+        "status": "ok" if ok else "error",
+        "command": "verify",
+        "course_dir": str(course_dir),
+        "files_checked": checked_files,
+        "anomaly_count": len(anomalies),
+        "anomalies": anomalies,
+    }
+    return (0 if ok else 1), report
+
+
+def _resolve_export_format(playwright_mode: str) -> str:
+    """Resolve `png` vs `svg` export format from `--playwright` (`auto|on|off`)."""
+    if playwright_mode == "on":
+        return "png"
+    if playwright_mode == "off":
+        return "svg"
+    return "png" if detect_playwright() else "svg"
+
+
+def cmd_export_diagrams(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
+    """Batch-export `<course_dir>/figures/src/*.html` via `diagram-design` scripts."""
+    course_dir = Path(args.course_dir).resolve()
+    if not course_dir.is_dir():
+        raise CliError(f"Course directory does not exist: {course_dir}")
+
+    src_dir = course_dir / "figures" / "src"
+    html_sources = sorted(src_dir.glob("*.html")) if src_dir.is_dir() else []
+    fmt = _resolve_export_format(args.playwright)
+
+    if not html_sources:
+        return 0, {
+            "status": "ok",
+            "command": "export-diagrams",
+            "course_dir": str(course_dir),
+            "format": fmt,
+            "figures": [],
+            "errors": [],
+        }
+
+    if not args.diagram_skill_dir:
+        return 1, {
+            "status": "error",
+            "command": "export-diagrams",
+            "course_dir": str(course_dir),
+            "format": fmt,
+            "figures": [],
+            "errors": [
+                {
+                    "source": None,
+                    "output": None,
+                    "message": "--diagram-skill-dir is required when figures/src/*.html files exist.",
+                }
+            ],
+        }
+
+    skill_dir = Path(args.diagram_skill_dir).resolve()
+    script_name = "export_png.py" if fmt == "png" else "export_svg.py"
+    export_script = skill_dir / "scripts" / script_name
+    if not skill_dir.is_dir() or not export_script.is_file():
+        return 1, {
+            "status": "error",
+            "command": "export-diagrams",
+            "course_dir": str(course_dir),
+            "format": fmt,
+            "figures": [],
+            "errors": [
+                {
+                    "source": None,
+                    "output": None,
+                    "message": f"Missing diagram export script: {export_script}",
+                }
+            ],
+        }
+
+    out_dir = course_dir / "figures"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    figures: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+
+    for html_path in html_sources:
+        out_path = out_dir / f"{html_path.stem}.{fmt}"
+        rel_src = str(html_path.relative_to(course_dir))
+        rel_out = str(out_path.relative_to(course_dir))
+
+        cmd = [sys.executable, str(export_script), str(html_path), str(out_path)]
+        if fmt == "png":
+            cmd.append("3")
+
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=course_dir,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
+            returncode = proc.returncode
+            diag_err = (proc.stderr or proc.stdout).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            returncode = 1
+            diag_err = str(exc)
+
+        size_bytes = out_path.stat().st_size if out_path.is_file() else 0
+        item_ok = returncode == 0 and size_bytes > 0
+
+        figures.append(
+            {
+                "source": rel_src,
+                "output": rel_out,
+                "format": fmt,
+                "size_bytes": size_bytes,
+                "ok": item_ok,
+            }
+        )
+        if not item_ok:
+            if returncode != 0:
+                msg = f"{script_name} exited with code {returncode}" + (f": {diag_err}" if diag_err else "")
+            else:
+                msg = f"Export produced missing or empty (0-byte) output: {rel_out}"
+            errors.append({"source": rel_src, "output": rel_out, "message": msg})
+
+    ok = len(errors) == 0 and all(item["ok"] for item in figures)
+    return (0 if ok else 1), {
+        "status": "ok" if ok else "error",
+        "command": "export-diagrams",
+        "course_dir": str(course_dir),
+        "format": fmt,
+        "figures": figures,
+        "errors": errors,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the CLI argument parser."""
     parser = argparse.ArgumentParser(
@@ -1167,6 +1815,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_comp.add_argument("--json", action="store_true", help="Print JSON output.")
 
+    p_ver = subparsers.add_parser("verify", help="Verify LaTeX structure, refs, images, and glossary.")
+    p_ver.add_argument("course_dir", help="Path to the course directory.")
+    p_ver.add_argument("--json", action="store_true", help="Print JSON output.")
+
+    p_exp = subparsers.add_parser("export-diagrams", help="Batch-export HTML diagrams via diagram-design.")
+    p_exp.add_argument("course_dir", help="Path to the course directory.")
+    p_exp.add_argument(
+        "--diagram-skill-dir",
+        default=None,
+        help="Path to the diagram-design skill directory.",
+    )
+    p_exp.add_argument(
+        "--playwright",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="Playwright mode: auto (detect), on (PNG @3x), off (SVG).",
+    )
+    p_exp.add_argument("--json", action="store_true", help="Print JSON output.")
+
     return parser
 
 
@@ -1179,6 +1846,8 @@ def main(argv: list[str] | None = None) -> int:
         "init": cmd_init,
         "assemble": cmd_assemble,
         "compile": cmd_compile,
+        "verify": cmd_verify,
+        "export-diagrams": cmd_export_diagrams,
     }
     try:
         code, report = handlers[args.subcommand](args)
@@ -1194,6 +1863,13 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(f"[{report['command']}] status={report['status']}")
+        for anomaly in report.get("anomalies", []):
+            print(f"  {anomaly['file']}:{anomaly['line']} [{anomaly['type']}] {anomaly['message']}")
+        for err in report.get("errors", []):
+            if isinstance(err, dict):
+                loc = err.get("source") or err.get("file") or ""
+                prefix = f"{loc}: " if loc else ""
+                print(f"  {prefix}{err.get('message', '')}")
     return code
 
 
