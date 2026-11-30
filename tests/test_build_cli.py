@@ -510,5 +510,521 @@ class TestCourseCliCompile(unittest.TestCase):
             )
 
 
+def write_valid_verify_fixture(course_dir: Path) -> None:
+    """Create a clean, consistent course directory with zero structural or glossary anomalies."""
+    write_course_fixture(course_dir, language="fr", build_standalone=True, with_synthesis=True)
+    # Replace ch01 prose that intentionally used 'matrice creuse' inside cascontrastif in the build fixture
+    ch1 = course_dir / "chapters" / "ch01-fondamentaux.tex"
+    ch1.write_text(
+        ch1.read_text(encoding="utf-8").replace("Piège : matrice creuse", "Piège : table pleine inutile"),
+        encoding="utf-8",
+    )
+    figures_dir = course_dir / "figures"
+    figures_dir.mkdir(parents=True, exist_ok=True)
+    (figures_dir / "ch01-fig01.png").write_bytes(b"\x89PNG\r\n\x1a\nFAKEPNGDATA")
+    ch1.write_text(
+        ch1.read_text(encoding="utf-8")
+        + "\n"
+        + r"""\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figures/ch01-fig01.png}
+  \caption{Représentation par liste d'adjacence.}\label{fig:ch01-01}
+\end{figure}
+Voir la figure~\ref{fig:ch01-01} et l'exercice~\ref{ex:ch01-01}.
+""",
+        encoding="utf-8",
+    )
+    assert run_cli(["init", str(course_dir), "--engine", "none"]).returncode == 0
+    assert run_cli(["assemble", str(course_dir)]).returncode == 0
+
+
+class TestCourseCliVerify(unittest.TestCase):
+    """Black-box tests for `course_cli.py verify`."""
+
+    def test_verify_valid_course_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-valid"
+            write_valid_verify_fixture(course_dir)
+
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["command"], "verify")
+            self.assertEqual(payload["anomaly_count"], 0)
+            self.assertEqual(payload["anomalies"], [])
+
+    def test_verify_ignores_comments_escaped_braces_and_verbatim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-stress"
+            write_valid_verify_fixture(course_dir)
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8")
+                + "\n"
+                + r"""% Commentaire piege : { \begin{inexistant} \end{autre} \ref{sec:fantome} matrice creuse
+Texte avec accolades echappees \{ \} et pourcentage 100\% suivi d'accolade {normale}.
+Fin de ligne avec double backslash \\% { commentaire apres double backslash
+\begin{verbatim}
+{ accolade non fermee dans verbatim \begin{rien} \ref{inexistant} matrice creuse
+\end{verbatim}
+\begin{lstlisting}[language=Python]
+d = {"cle": [1, 2}  # \begin{faux} tableau de liens
+\end{lstlisting}
+Code en ligne : \verb|{ \begin{x}| et \texttt{matrice creuse}.
+""",
+                encoding="utf-8",
+            )
+
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["anomalies"], [])
+
+    def test_verify_detects_unbalanced_braces(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-bad-brace"
+            write_valid_verify_fixture(course_dir)
+            ch1 = course_dir / "chapters" / "ch01-fondamentaux.tex"
+            ch1.write_text(
+                ch1.read_text(encoding="utf-8") + "\nTexte avec \\textbf{accolade non fermee.\n",
+                encoding="utf-8",
+            )
+
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "error")
+            brace_anomalies = [a for a in payload["anomalies"] if "brace" in a["type"]]
+            self.assertTrue(brace_anomalies, f"Expected brace anomaly in {payload}")
+            self.assertIn("ch01-fondamentaux.tex", brace_anomalies[0]["file"])
+            self.assertGreater(brace_anomalies[0]["line"], 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-extra-close-brace"
+            write_valid_verify_fixture(course_dir)
+            sol1 = course_dir / "solutions" / "ch01-fondamentaux-sol.tex"
+            sol1.write_text(
+                sol1.read_text(encoding="utf-8") + "\nAccolade fermante en trop }.\n",
+                encoding="utf-8",
+            )
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            brace_anomalies = [a for a in payload["anomalies"] if "brace" in a["type"]]
+            self.assertTrue(brace_anomalies, f"Expected brace anomaly in {payload}")
+            self.assertIn("ch01-fondamentaux-sol.tex", brace_anomalies[0]["file"])
+
+    def test_verify_detects_unclosed_or_mismatched_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-unclosed-env"
+            write_valid_verify_fixture(course_dir)
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8") + "\n\\begin{intuition}\nOubli de fermeture.\n",
+                encoding="utf-8",
+            )
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            env_anomalies = [a for a in payload["anomalies"] if "environment" in a["type"]]
+            self.assertTrue(env_anomalies, f"Expected environment anomaly in {payload}")
+            self.assertIn("ch02-parcours.tex", env_anomalies[0]["file"])
+            self.assertIn("intuition", env_anomalies[0]["message"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-mismatched-env"
+            write_valid_verify_fixture(course_dir)
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8")
+                + "\n\\begin{definition}[Test]\nContenu.\n\\end{exemple}\n",
+                encoding="utf-8",
+            )
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            env_anomalies = [a for a in payload["anomalies"] if "environment" in a["type"]]
+            self.assertTrue(env_anomalies, f"Expected environment anomaly in {payload}")
+            self.assertIn("definition", env_anomalies[0]["message"])
+            self.assertIn("exemple", env_anomalies[0]["message"])
+
+    def test_verify_detects_orphan_cross_references(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-orphan-ref"
+            write_valid_verify_fixture(course_dir)
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8")
+                + "\n"
+                + r"""\begin{equation}\label{eq:ch02-01}
+1 + 1 = 2
+\end{equation}
+Valides : \eqref{eq:ch02-01}, \pageref{chap:ch01}, \autoref{fig:ch01-01}, \cref{chap:ch01,ex:ch01-01}.
+Orpheline : voir \Cref{sec:fantome} et \ref{eq:inexistante}.
+""",
+                encoding="utf-8",
+            )
+
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            ref_anomalies = [a for a in payload["anomalies"] if "label" in a["type"] or "ref" in a["type"]]
+            self.assertEqual(len(ref_anomalies), 2, f"Expected exactly 2 orphan refs, got: {payload}")
+            messages = "\n".join(a["message"] for a in ref_anomalies)
+            self.assertIn("sec:fantome", messages)
+            self.assertIn("eq:inexistante", messages)
+            self.assertNotIn("eq:ch02-01", messages)
+            self.assertNotIn("fig:ch01-01", messages)
+
+    def test_verify_detects_missing_and_empty_includegraphics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-bad-img"
+            write_valid_verify_fixture(course_dir)
+            (course_dir / "figures" / "ch01-fig02.svg").write_text("<svg/>", encoding="utf-8")
+            (course_dir / "figures" / "empty-diagram.png").write_bytes(b"")
+
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8")
+                + "\n"
+                + r"""\includegraphics{figures/ch01-fig02}
+\includegraphics[width=0.8\linewidth]{ch01-fig01}
+\includegraphics[width=0.8\linewidth]{figures/missing-diagram.png}
+\includegraphics{figures/empty-diagram.png}
+""",
+                encoding="utf-8",
+            )
+
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            img_anomalies = [a for a in payload["anomalies"] if "image" in a["type"]]
+            self.assertEqual(len(img_anomalies), 2, f"Expected 2 image anomalies, got: {payload}")
+            messages = "\n".join(a["message"] for a in img_anomalies)
+            self.assertIn("missing-diagram.png", messages)
+            self.assertIn("empty-diagram.png", messages)
+            self.assertNotIn("ch01-fig02", messages)
+            self.assertNotIn("ch01-fig01", messages)
+
+    def test_verify_detects_forbidden_glossary_term_in_prose_without_syntax_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-glossary"
+            write_valid_verify_fixture(course_dir)
+            glossary_path = course_dir / "GLOSSARY.md"
+            glossary_path.write_text(
+                glossary_path.read_text(encoding="utf-8")
+                + "\n**Graphe creux** :\n"
+                + "Graphe avec peu d'arêtes.\n"
+                + "_Avoid_ : sparse matrix\n",
+                encoding="utf-8",
+            )
+            (course_dir / "figures" / "matrice_creuse_ok.png").write_bytes(b"PNGDATA")
+
+            # First verify only non-prose occurrences do NOT trigger
+            ch2 = course_dir / "chapters" / "ch02-parcours.tex"
+            base_ch2 = ch2.read_text(encoding="utf-8")
+            ch2.write_text(
+                base_ch2
+                + "\n"
+                + r"""% Commentaire : matrice creuse et sparse matrix
+\section{Illustration}\label{sec:matrice creuse}
+Voir section~\ref{sec:matrice creuse}, code \texttt{matrice creuse} et \texttt{sparse matrix}.
+\includegraphics{figures/matrice_creuse_ok.png}
+\begin{verbatim}
+tableau de liens / sparse matrix
+\end{verbatim}
+""",
+                encoding="utf-8",
+            )
+            assert run_cli(["assemble", str(course_dir)]).returncode == 0
+            clean_proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertEqual(clean_proc.returncode, 0, f"Unexpected failure on non-prose syntax: {clean_proc.stdout}")
+
+            # Now add forbidden terms in actual prose (including bold prose & case variation)
+            ch2.write_text(
+                ch2.read_text(encoding="utf-8")
+                + "\nOn utilise parfois une Matrice creuse ou un \\textbf{tableau de liens} et a sparse matrix.\n",
+                encoding="utf-8",
+            )
+            proc = run_cli(["verify", str(course_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(proc.stdout)
+            glossary_anomalies = [a for a in payload["anomalies"] if "glossary" in a["type"]]
+            self.assertEqual(len(glossary_anomalies), 3, f"Expected 3 glossary anomalies, got: {payload}")
+            joined = "\n".join(a["message"].lower() for a in glossary_anomalies)
+            self.assertIn("matrice creuse", joined)
+            self.assertIn("tableau de liens", joined)
+            self.assertIn("sparse matrix", joined)
+
+
+def create_fake_diagram_skill(
+    skill_dir: Path,
+    *,
+    png_behavior: str = "ok",
+    svg_behavior: str = "ok",
+) -> None:
+    """Create a temporary fake diagram-design skill directory with export_png.py & export_svg.py."""
+    scripts_dir = skill_dir / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    log_file = skill_dir / "invocations.log"
+
+    (scripts_dir / "export_png.py").write_text(
+        f"""import pathlib, sys
+src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+scale = sys.argv[3] if len(sys.argv) > 3 else ""
+with open({str(log_file)!r}, "a", encoding="utf-8") as fh:
+    fh.write(f"PNG|{{src.name}}|{{out.name}}|{{scale}}\\n")
+out.parent.mkdir(parents=True, exist_ok=True)
+mode = {png_behavior!r}
+if mode == "fail":
+    sys.stderr.write("simulated png failure\\n")
+    raise SystemExit(1)
+if mode == "empty":
+    out.write_bytes(b"")
+else:
+    out.write_bytes(b"\\x89PNG\\r\\n\\x1a\\nFAKE_3X_PNG_" + src.stem.encode("utf-8"))
+""",
+        encoding="utf-8",
+    )
+    (scripts_dir / "export_svg.py").write_text(
+        f"""import pathlib, sys
+src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+with open({str(log_file)!r}, "a", encoding="utf-8") as fh:
+    fh.write(f"SVG|{{src.name}}|{{out.name}}\\n")
+out.parent.mkdir(parents=True, exist_ok=True)
+mode = {svg_behavior!r}
+if mode == "fail":
+    sys.stderr.write("simulated svg failure\\n")
+    raise SystemExit(2)
+if mode == "empty":
+    out.write_bytes(b"")
+else:
+    out.write_text(f"<svg data-src='{{src.stem}}'/>", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
+
+
+class TestCourseCliExportDiagrams(unittest.TestCase):
+    """Black-box tests for `course_cli.py export-diagrams`."""
+
+    def test_export_diagrams_empty_sources_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "course-empty-figs"
+            (course_dir / "figures" / "src").mkdir(parents=True)
+
+            proc = run_cli(["export-diagrams", str(course_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["command"], "export-diagrams")
+            self.assertEqual(payload["figures"], [])
+            self.assertEqual(payload["errors"], [])
+
+    def test_export_diagrams_playwright_on_runs_export_png_at_3x(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_dir = root / "course-png"
+            src_dir = course_dir / "figures" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "ch01-fig02.html").write_text("<html><svg/></html>", encoding="utf-8")
+            (src_dir / "ch01-fig01.html").write_text("<html><svg/></html>", encoding="utf-8")
+
+            skill_dir = root / "fake-diagram-design"
+            create_fake_diagram_skill(skill_dir)
+
+            proc = run_cli(
+                [
+                    "export-diagrams",
+                    str(course_dir),
+                    "--diagram-skill-dir",
+                    str(skill_dir),
+                    "--playwright",
+                    "on",
+                    "--json",
+                ]
+            )
+            self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["errors"], [])
+            self.assertEqual(len(payload["figures"]), 2)
+
+            # Sorted order & PNG @3x contract
+            self.assertEqual(
+                [(f["source"], f["output"], f["format"], f["ok"]) for f in payload["figures"]],
+                [
+                    ("figures/src/ch01-fig01.html", "figures/ch01-fig01.png", "png", True),
+                    ("figures/src/ch01-fig02.html", "figures/ch01-fig02.png", "png", True),
+                ],
+            )
+            for item in payload["figures"]:
+                self.assertGreater(item["size_bytes"], 0)
+                out_file = course_dir / item["output"]
+                self.assertTrue(out_file.is_file() and out_file.stat().st_size == item["size_bytes"])
+
+            invocations = (skill_dir / "invocations.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                invocations,
+                [
+                    "PNG|ch01-fig01.html|ch01-fig01.png|3",
+                    "PNG|ch01-fig02.html|ch01-fig02.png|3",
+                ],
+            )
+
+    def test_export_diagrams_playwright_off_runs_export_svg(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_dir = root / "course-svg"
+            src_dir = course_dir / "figures" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "ch02-fig01.html").write_text("<html><svg/></html>", encoding="utf-8")
+
+            skill_dir = root / "fake-diagram-design"
+            create_fake_diagram_skill(skill_dir)
+
+            proc = run_cli(
+                [
+                    "export-diagrams",
+                    str(course_dir),
+                    "--diagram-skill-dir",
+                    str(skill_dir),
+                    "--playwright",
+                    "off",
+                    "--json",
+                ]
+            )
+            self.assertEqual(proc.returncode, 0, f"stderr: {proc.stderr}\nstdout: {proc.stdout}")
+            payload = json.loads(proc.stdout)
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(len(payload["figures"]), 1)
+            fig = payload["figures"][0]
+            self.assertEqual(fig["source"], "figures/src/ch02-fig01.html")
+            self.assertEqual(fig["output"], "figures/ch02-fig01.svg")
+            self.assertEqual(fig["format"], "svg")
+            self.assertTrue(fig["ok"])
+            self.assertGreater(fig["size_bytes"], 0)
+            self.assertTrue((course_dir / "figures" / "ch02-fig01.svg").is_file())
+
+            invocations = (skill_dir / "invocations.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(invocations, ["SVG|ch02-fig01.html|ch02-fig01.svg"])
+
+    def test_export_diagrams_fails_on_exporter_error_or_empty_output(self) -> None:
+        for behavior in ("fail", "empty"):
+            with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                course_dir = root / f"course-{behavior}"
+                src_dir = course_dir / "figures" / "src"
+                src_dir.mkdir(parents=True)
+                (src_dir / "ch01-fig01.html").write_text("<html><svg/></html>", encoding="utf-8")
+
+                skill_dir = root / "fake-diagram-design"
+                create_fake_diagram_skill(skill_dir, png_behavior=behavior, svg_behavior=behavior)
+
+                proc = run_cli(
+                    [
+                        "export-diagrams",
+                        str(course_dir),
+                        "--diagram-skill-dir",
+                        str(skill_dir),
+                        "--playwright",
+                        "on",
+                        "--json",
+                    ]
+                )
+                self.assertNotEqual(proc.returncode, 0)
+                payload = json.loads(proc.stdout)
+                self.assertEqual(payload["status"], "error")
+                self.assertTrue(payload["errors"])
+                self.assertEqual(len(payload["figures"]), 1)
+                self.assertFalse(payload["figures"][0]["ok"])
+                self.assertEqual(payload["figures"][0]["size_bytes"], 0)
+
+    def test_export_diagrams_fails_when_skill_dir_missing_or_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_dir = root / "course-missing-skill"
+            src_dir = course_dir / "figures" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "ch01-fig01.html").write_text("<html><svg/></html>", encoding="utf-8")
+
+            proc_omitted = run_cli(["export-diagrams", str(course_dir), "--playwright", "off", "--json"])
+            self.assertNotEqual(proc_omitted.returncode, 0)
+            self.assertEqual(json.loads(proc_omitted.stdout)["status"], "error")
+
+            proc_bad_dir = run_cli(
+                [
+                    "export-diagrams",
+                    str(course_dir),
+                    "--diagram-skill-dir",
+                    str(root / "does-not-exist"),
+                    "--playwright",
+                    "off",
+                    "--json",
+                ]
+            )
+            self.assertNotEqual(proc_bad_dir.returncode, 0)
+            self.assertEqual(json.loads(proc_bad_dir.stdout)["status"], "error")
+
+    def test_export_diagrams_auto_detects_playwright_presence_and_absence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            course_dir = root / "course-auto"
+            src_dir = course_dir / "figures" / "src"
+            src_dir.mkdir(parents=True)
+            (src_dir / "ch01-fig01.html").write_text("<html><svg/></html>", encoding="utf-8")
+
+            skill_dir = root / "fake-diagram-design"
+            create_fake_diagram_skill(skill_dir)
+
+            # 1. With simulated playwright module on PYTHONPATH -> PNG @3x
+            fake_pkg_dir = root / "fake_site_packages"
+            (fake_pkg_dir / "playwright").mkdir(parents=True)
+            (fake_pkg_dir / "playwright" / "__init__.py").write_text("", encoding="utf-8")
+            env_with_pw = dict(os.environ)
+            env_with_pw["PYTHONPATH"] = str(fake_pkg_dir)
+
+            proc_on = run_cli(
+                [
+                    "export-diagrams",
+                    str(course_dir),
+                    "--diagram-skill-dir",
+                    str(skill_dir),
+                    "--playwright",
+                    "auto",
+                    "--json",
+                ],
+                env=env_with_pw,
+            )
+            self.assertEqual(proc_on.returncode, 0, proc_on.stderr)
+            self.assertEqual(json.loads(proc_on.stdout)["figures"][0]["format"], "png")
+
+            # 2. Without playwright on PYTHONPATH (using -I or clean PYTHONPATH when not installed) -> SVG if absent
+            env_no_pw = dict(os.environ)
+            env_no_pw.pop("PYTHONPATH", None)
+            # Ensure even if playwright were installed globally, verify auto matches detect_playwright
+            pw_probe = subprocess.run(
+                [sys.executable, "-c", "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('playwright') else 1)"],
+                env=env_no_pw,
+                capture_output=True,
+            )
+            expected_fmt = "png" if pw_probe.returncode == 0 else "svg"
+            proc_auto = run_cli(
+                [
+                    "export-diagrams",
+                    str(course_dir),
+                    "--diagram-skill-dir",
+                    str(skill_dir),
+                    "--playwright",
+                    "auto",
+                    "--json",
+                ],
+                env=env_no_pw,
+            )
+            self.assertEqual(proc_auto.returncode, 0, proc_auto.stderr)
+            self.assertEqual(json.loads(proc_auto.stdout)["figures"][0]["format"], expected_fmt)
+
+
 if __name__ == "__main__":
     unittest.main()
