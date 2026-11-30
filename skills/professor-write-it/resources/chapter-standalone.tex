@@ -1,9 +1,12 @@
 % Gabarit pour compiler et imprimer un chapitre isolé
 % Copier en chapters/chXX-slug-standalone.tex et remplacer chXX-slug.tex par le nom du chapitre.
 \documentclass[11pt,a4paper]{report}
+\usepackage{xr-hyper}
 \input{../preamble.tex}
 \graphicspath{{../}}
+\IfFileExists{../main.aux}{\externaldocument{../main}}{}
 
 \begin{document}
+\setcounter{chapter}{0}
 \input{chXX-slug.tex}
 \end{document}

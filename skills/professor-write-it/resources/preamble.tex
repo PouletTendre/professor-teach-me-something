@@ -7,7 +7,24 @@
   \usepackage{fontspec}
 \fi
 
+% __PROF_LOCALE_START__
 \usepackage[french]{babel}
+\newcommand{\ProfTitleIntuition}{Intuition}
+\newcommand{\ProfTitleDefinition}{Définition}
+\newcommand{\ProfTitleExemple}{Exemple}
+\newcommand{\ProfTitleAttention}{Attention}
+\newcommand{\ProfTitleARetenir}{À retenir}
+\newcommand{\ProfTitleExercice}{Exercice}
+\newcommand{\ProfTitleSynthese}{Problème de synthèse}
+\newcommand{\ProfTitleFicheMemo}{Fiche mémo}
+\newcommand{\ProfTitleReactivation}{Rappel de réactivation}
+\newcommand{\ProfTitlePretest}{Pré-test --- Essayez avant de lire}
+\newcommand{\ProfTitleExempleATrous}{Exemple à compléter}
+\newcommand{\ProfTitleCasContrastif}{Cas contrastif}
+\newcommand{\ProfTitleStopExplique}{Stop \& Explique}
+\newcommand{\ProfMetacogLabel}{Confiance : $\square$~Su \quad $\square$~Hésité \quad $\square$~À revoir}
+% __PROF_LOCALE_END__
+
 \usepackage{microtype}
 \usepackage[a4paper, bindingoffset=6mm, inner=24mm, outer=22mm, top=24mm, bottom=25mm]{geometry}
 
@@ -125,12 +142,13 @@
   }
 }
 
+% --- Environnements pédagogiques historiques ---
 \newtcolorbox{intuition}[1][]{
   profbox,
   colback=LinkTint,
   borderline west={2.5pt}{0pt}{LinkColor},
   coltitle=LinkColor,
-  title={Intuition\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleIntuition\ifstrempty{#1}{}{ --- #1}}
 }
 
 \newtcolorbox{definition}[1][]{
@@ -138,7 +156,7 @@
   colback=PaperTint,
   borderline west={2.5pt}{0pt}{InkColor},
   coltitle=InkColor,
-  title={Définition\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleDefinition\ifstrempty{#1}{}{ --- #1}}
 }
 
 \newtcolorbox{exemple}[1][]{
@@ -146,7 +164,7 @@
   colback=white,
   borderline west={2.5pt}{0pt}{SlateColor},
   coltitle=SlateColor,
-  title={Exemple\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleExemple\ifstrempty{#1}{}{ --- #1}}
 }
 
 \newtcolorbox{attention}[1][]{
@@ -154,7 +172,7 @@
   colback=AccentTint,
   borderline west={2.5pt}{0pt}{AccentColor},
   coltitle=AccentColor,
-  title={Attention\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleAttention\ifstrempty{#1}{}{ --- #1}}
 }
 
 \newtcolorbox{aretenir}[1][]{
@@ -165,7 +183,7 @@
   leftrule=2.5pt,
   borderline west={2.5pt}{0pt}{SlateColor},
   coltitle=InkColor,
-  title={À retenir\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleARetenir\ifstrempty{#1}{}{ --- #1}}
 }
 
 \newtcolorbox[auto counter, number within=chapter]{exercice}[1][]{
@@ -173,8 +191,19 @@
   colback=white,
   borderline west={2.5pt}{0pt}{AccentColor!75},
   coltitle=InkColor,
-  title={Exercice~\thetcbcounter\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleExercice~\thetcbcounter\ifstrempty{#1}{}{ --- #1}}
 }
+
+\makeatletter
+\newtcolorbox[auto counter, number freestyle={S\noexpand\arabic{\tcbcounter}}]{synthese}[1][]{
+  profbox,
+  colback=white,
+  borderline west={2.5pt}{0pt}{LinkColor!85},
+  coltitle=InkColor,
+  title={\ProfTitleSynthese~\thetcbcounter\ifstrempty{#1}{}{ --- #1}},
+  before upper={\protected@edef\@currentlabel{\thetcbcounter}}
+}
+\makeatother
 
 \newtcolorbox{fichememo}[1][]{
   profbox,
@@ -184,5 +213,87 @@
   leftrule=3pt,
   borderline west={3pt}{0pt}{InkColor},
   coltitle=InkColor,
-  title={Fiche mémo\ifstrempty{#1}{}{ — #1}}
+  title={\ProfTitleFicheMemo\ifstrempty{#1}{}{ --- #1}}
+}
+
+% --- Environnements et macros des 7 mécanismes scientifiques ---
+
+% 1. Rappel de réactivation (ouverture Ch2+)
+\newtcolorbox{reactivation}[1][]{
+  profbox,
+  colback=PaperTint,
+  borderline west={2.5pt}{0pt}{SlateColor},
+  coltitle=SlateColor,
+  title={\ProfTitleReactivation\ifstrempty{#1}{}{ --- #1}}
+}
+
+% 2. Pré-test / Échec productif + zone d'écriture manuscrite
+\newtcolorbox{pretest}[1][]{
+  profbox,
+  colback=PaperTint,
+  borderline west={2.5pt}{0pt}{AccentColor!70},
+  coltitle=AccentColor,
+  title={\ProfTitlePretest\ifstrempty{#1}{}{ --- #1}}
+}
+
+\newcount\profwritecount
+\newcommand{\writezone}[1][4]{%
+  \par\vspace{0.35em}%
+  \profwritecount=0\relax
+  \loop\ifnum\profwritecount<#1\relax
+    \advance\profwritecount by 1\relax
+    \noindent{\color{RuleColor}\rule{\linewidth}{0.45pt}}\par\vspace{1.25em}%
+  \repeat
+  \vspace{-0.4em}%
+}
+
+% 3. Effacement progressif (exemple à trous + ligne à compléter au stylo)
+\newtcolorbox{exempleatrous}[1][]{
+  profbox,
+  colback=white,
+  borderline west={2.5pt}{0pt}{LinkColor!80},
+  coltitle=LinkColor,
+  title={\ProfTitleExempleATrous\ifstrempty{#1}{}{ --- #1}}
+}
+
+\newcommand{\blankline}[1][3.5cm]{%
+  \mbox{\color{SlateColor}\rule[-1.5pt]{#1}{0.5pt}}%
+}
+
+% 4. Cas contrastif / Contre-exemple (avec utilitaire optionnel en 2 colonnes)
+\newtcolorbox{cascontrastif}[1][]{
+  profbox,
+  colback=PaperTint,
+  borderline west={2.5pt}{0pt}{AccentColor!85},
+  coltitle=AccentColor,
+  title={\ProfTitleCasContrastif\ifstrempty{#1}{}{ --- #1}}
+}
+
+\newcommand{\contrastpair}[4]{%
+  \noindent
+  \begin{minipage}[t]{0.47\linewidth}
+    {\small\bfseries\sffamily\color{LinkColor}#1}\par\vspace{0.25em}
+    #2
+  \end{minipage}\hfill
+  {\color{RuleColor}\vrule width 0.5pt}\hfill
+  \begin{minipage}[t]{0.47\linewidth}
+    {\small\bfseries\sffamily\color{AccentColor}#3}\par\vspace{0.25em}
+    #4
+  \end{minipage}\par
+}
+
+% 5. Micro-pause d'auto-explication (Stop & Explique / Stop & Explain)
+\newtcolorbox{stopexplique}[1][]{
+  profbox,
+  colback=LinkTint!65,
+  borderline west={2.5pt}{0pt}{LinkColor},
+  coltitle=LinkColor,
+  title={\ProfTitleStopExplique\ifstrempty{#1}{}{ --- #1}}
+}
+
+% 6. Calibration métacognitive (cases à cocher imprimables)
+\newcommand{\metacogcheck}{%
+  \par\vspace{0.35em}%
+  {\color{RuleColor}\rule{\linewidth}{0.35pt}}\par\vspace{0.25em}%
+  \noindent\hfill{\small\sffamily\color{SlateColor}\ProfMetacogLabel}%
 }
