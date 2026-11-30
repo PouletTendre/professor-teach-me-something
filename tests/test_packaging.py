@@ -6,23 +6,23 @@ import ast
 import json
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-FRAMING_SKILL_DIR = REPO_ROOT / "skills" / "professor-teach-me-something"
+SKILLS_DIR = REPO_ROOT / "skills"
+FRAMING_SKILL_DIR = SKILLS_DIR / "professor-teach-me-something"
 FRAMING_SKILL_MD = FRAMING_SKILL_DIR / "SKILL.md"
 INTERVIEW_MD = FRAMING_SKILL_DIR / "references" / "interview.md"
 SYLLABUS_CONTRACT_MD = FRAMING_SKILL_DIR / "references" / "syllabus-contract.md"
 
-WRITE_SKILL_DIR = REPO_ROOT / "skills" / "professor-write-it"
+WRITE_SKILL_DIR = SKILLS_DIR / "professor-write-it"
 WRITE_SKILL_MD = WRITE_SKILL_DIR / "SKILL.md"
 LESSON_PEDAGOGY_MD = WRITE_SKILL_DIR / "references" / "lesson-pedagogy.md"
 LATEX_STYLE_MD = WRITE_SKILL_DIR / "references" / "latex-style.md"
 VOICE_SAMPLE_MD = WRITE_SKILL_DIR / "references" / "voice-sample.md"
 BUILD_COURSE_PY = WRITE_SKILL_DIR / "scripts" / "build_course.py"
 COURSE_CLI_PY = WRITE_SKILL_DIR / "scripts" / "course_cli.py"
-
-# Note: Removal of root `SKILL.md` belongs to Ticket #6.
 
 
 def parse_frontmatter(markdown_text: str) -> dict[str, object]:
@@ -593,6 +593,164 @@ class TestProductionSkillPackaging(unittest.TestCase):
         for ch_key in chapter_keys:
             self.assertIn(ch_key, cli_source, f"course_cli.py missing chapter key {ch_key!r}")
             self.assertIn(ch_key, build_source, f"build_course.py missing chapter key {ch_key!r}")
+
+
+class TestRepositoryFinalLayoutAndReadme(unittest.TestCase):
+    """Final multi-skills repository hygiene, gitignore, and README contract tests."""
+
+    def test_no_legacy_root_skill_or_directories(self) -> None:
+        self.assertFalse(
+            (REPO_ROOT / "SKILL.md").exists(),
+            "Legacy root SKILL.md must be removed so npx skills add discovers skills/* cleanly",
+        )
+        for legacy_dir in ("references", "resources", "scripts"):
+            self.assertFalse(
+                (REPO_ROOT / legacy_dir).exists(),
+                f"Legacy root directory {legacy_dir}/ must be removed",
+            )
+
+    def test_skills_directory_contains_exact_two_skills(self) -> None:
+        self.assertTrue(SKILLS_DIR.is_dir(), "skills/ directory must exist")
+        skill_dirs = [p.name for p in sorted(SKILLS_DIR.iterdir()) if p.is_dir()]
+        self.assertEqual(
+            skill_dirs,
+            ["professor-teach-me-something", "professor-write-it"],
+        )
+        stray_files = [p.name for p in SKILLS_DIR.iterdir() if p.is_file()]
+        self.assertEqual(stray_files, [], f"Unexpected stray files in skills/: {stray_files}")
+
+    def test_gitignore_protects_local_adrs_and_untracked(self) -> None:
+        gitignore = REPO_ROOT / ".gitignore"
+        self.assertTrue(gitignore.is_file(), ".gitignore must exist")
+        lines = [line.strip() for line in gitignore.read_text(encoding="utf-8").splitlines()]
+        self.assertIn("docs/adr/", lines, ".gitignore must ignore docs/adr/")
+
+        if (REPO_ROOT / ".git").exists():
+            proc = subprocess.run(
+                ["git", "ls-files", "docs/adr/"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(
+                proc.stdout.strip(),
+                "",
+                f"docs/adr/ must not be tracked by git, found: {proc.stdout}",
+            )
+
+    def test_readme_covers_two_skills_workflow_mechanisms_tokens_and_fallbacks(self) -> None:
+        readme_path = REPO_ROOT / "README.md"
+        self.assertTrue(readme_path.is_file(), "README.md must exist")
+        readme = readme_path.read_text(encoding="utf-8")
+        lowered = readme.lower()
+
+        required_tokens = [
+            # Two-skill split & Dossier de cours
+            "professor-teach-me-something",
+            "professor-write-it",
+            "skill de cadrage",
+            "skill de production",
+            "dossier de cours",
+            "mission.md",
+            "resources.md",
+            "syllabus.md",
+            "glossary.md",
+            "course.json",
+            # Two-terminal workflow & CLI examples
+            "/professor-teach-me-something",
+            "/professor-write-it",
+            "style_pass",
+            "main.pdf",
+            "-standalone.pdf",
+            # Multi-skills npx & manual install
+            "npx skills add poulettendre/professor-teach-me-something",
+            "--skill professor-teach-me-something",
+            "--skill professor-write-it",
+            "-g",
+            ".agents/skills/",
+            "antigravity",
+            "claude code",
+            "codex",
+            "cursor",
+            # 7 evidence-based mechanisms & paper guide
+            "rappel de réactivation",
+            "pré-test",
+            "échec productif",
+            "effacement progressif",
+            "cas contrastif",
+            "stop & explique",
+            "annexe de synthèse entrelacée",
+            "grille de révision espacée",
+            "j+1",
+            "j+3",
+            "j+7",
+            "j+21",
+            "su",
+            "hésité",
+            "à revoir",
+            # Token-saving architecture
+            "course_cli.py",
+            "0 token",
+            "init",
+            "export-diagrams",
+            "verify",
+            "assemble",
+            "compile",
+            "tikz",
+            "pgfplots",
+            "diagram-design",
+            "recaps/",
+            "disable-model-invocation: true",
+            "inherit",
+            # Optional dependencies & fallbacks
+            "lualatex",
+            "xelatex",
+            "pdflatex",
+            "tectonic",
+            "build.md",
+            "overleaf",
+            "playwright",
+            "@3x",
+            "svg",
+            "humanizer",
+            "file mode",
+            "voice-sample.md",
+            "run_workflow",
+            # Credits & license
+            "crédits",
+            "mit",
+        ]
+        for token in required_tokens:
+            self.assertIn(token, lowered, f"README.md must document {token!r}")
+
+    def test_readme_has_no_broken_local_links_or_stale_root_paths(self) -> None:
+        readme_path = REPO_ROOT / "README.md"
+        readme = readme_path.read_text(encoding="utf-8")
+
+        link_pattern = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+        for match in link_pattern.finditer(readme):
+            raw_target = match.group(1).strip()
+            if raw_target.startswith(("http://", "https://", "#", "mailto:")):
+                continue
+            target_no_anchor = raw_target.split("#", 1)[0]
+            if not target_no_anchor:
+                continue
+            resolved = REPO_ROOT / target_no_anchor
+            self.assertTrue(
+                resolved.exists(),
+                f"README.md contains broken local link {raw_target!r}",
+            )
+
+        # Ensure README does not point to deleted root paths like `references/voice-sample.md`
+        stale_root_ref = re.compile(
+            r"(?<![a-z0-9_/-])`(?:references|resources|scripts)/[^`]+`"
+        )
+        stale_match = stale_root_ref.search(readme)
+        self.assertIsNone(
+            stale_match,
+            f"README.md references removed root path {stale_match.group(0) if stale_match else ''!r}; prefix with skills/<skill>/",
+        )
 
 
 if __name__ == "__main__":
