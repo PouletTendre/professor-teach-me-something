@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 import re
@@ -13,8 +14,15 @@ FRAMING_SKILL_MD = FRAMING_SKILL_DIR / "SKILL.md"
 INTERVIEW_MD = FRAMING_SKILL_DIR / "references" / "interview.md"
 SYLLABUS_CONTRACT_MD = FRAMING_SKILL_DIR / "references" / "syllabus-contract.md"
 
-# Note: Assertions for `skills/professor-write-it/` and removal of root `SKILL.md`
-# belong to Tickets #5 and #6 respectively.
+WRITE_SKILL_DIR = REPO_ROOT / "skills" / "professor-write-it"
+WRITE_SKILL_MD = WRITE_SKILL_DIR / "SKILL.md"
+LESSON_PEDAGOGY_MD = WRITE_SKILL_DIR / "references" / "lesson-pedagogy.md"
+LATEX_STYLE_MD = WRITE_SKILL_DIR / "references" / "latex-style.md"
+VOICE_SAMPLE_MD = WRITE_SKILL_DIR / "references" / "voice-sample.md"
+BUILD_COURSE_PY = WRITE_SKILL_DIR / "scripts" / "build_course.py"
+COURSE_CLI_PY = WRITE_SKILL_DIR / "scripts" / "course_cli.py"
+
+# Note: Removal of root `SKILL.md` belongs to Ticket #6.
 
 
 def parse_frontmatter(markdown_text: str) -> dict[str, object]:
@@ -249,6 +257,342 @@ class TestFramingSkillPackaging(unittest.TestCase):
         self.assertIn("course.json", skill_text)
         self.assertIn("nouveau terminal", combined.lower())
         self.assertIn("modèle plus léger", combined.lower())
+
+
+class TestProductionSkillPackaging(unittest.TestCase):
+    """Contract tests for skills/professor-write-it."""
+
+    def test_production_skill_md_frontmatter_and_contract(self) -> None:
+        self.assertTrue(WRITE_SKILL_MD.is_file(), f"Missing {WRITE_SKILL_MD}")
+        text = WRITE_SKILL_MD.read_text(encoding="utf-8")
+        fm = parse_frontmatter(text)
+
+        self.assertEqual(fm.get("name"), "professor-write-it")
+        self.assertIs(
+            fm.get("disable-model-invocation"),
+            True,
+            "Production skill must set disable-model-invocation: true",
+        )
+
+        description = fm.get("description")
+        self.assertIsInstance(description, str)
+        assert isinstance(description, str)
+        self.assertTrue(description.strip(), "Description must not be empty")
+        self.assertLessEqual(
+            len(description),
+            200,
+            "Human-facing description for disable-model-invocation: true must be concise",
+        )
+        lowered_desc = description.lower()
+        for trigger_phrase in ("activer avec", "use when", "lorsque l'utilisateur"):
+            self.assertNotIn(
+                trigger_phrase,
+                lowered_desc,
+                f"User-invoked skill description should strip model trigger phrase {trigger_phrase!r}",
+            )
+
+        lowered = text.lower()
+        for expected in (
+            "course.json",
+            "/professor-teach-me-something",
+            "style_pass",
+            "diagram-design",
+            "humanizer",
+            "course_cli.py init",
+            "run_workflow",
+            "build_course.py",
+            "invoke_subagent",
+            "inherit",
+        ):
+            self.assertIn(expected.lower(), lowered, f"SKILL.md must document {expected!r}")
+
+        # Must cover sequential fallback, bonus chapter addition, and conditional LaTeX fix
+        self.assertTrue(
+            "séquentiel" in lowered or "sequential" in lowered,
+            "SKILL.md must document sequential single-context fallback",
+        )
+        self.assertTrue(
+            "bonus" in lowered or "ajout" in lowered,
+            "SKILL.md must support adding a new/bonus chapter later",
+        )
+        self.assertTrue(
+            "verify" in lowered and "assemble" in lowered and "compile" in lowered,
+            "SKILL.md must delegate verify, assemble, and compile to course_cli.py",
+        )
+
+    def test_lesson_pedagogy_covers_seven_mechanisms_and_hybrid_diagrams(self) -> None:
+        self.assertTrue(LESSON_PEDAGOGY_MD.is_file(), f"Missing {LESSON_PEDAGOGY_MD}")
+        text = LESSON_PEDAGOGY_MD.read_text(encoding="utf-8")
+        lowered = text.lower()
+
+        required_tokens = [
+            "reactivation",
+            "n-1",
+            "n-2",
+            "n-4",
+            "pretest",
+            r"\writezone",
+            "exemple",
+            "exempleatrous",
+            r"\blankline",
+            "cascontrastif",
+            r"\contrastpair",
+            "stopexplique",
+            r"\metacogcheck",
+            "grille de révision espacée",
+            "j+1",
+            "j+3",
+            "j+7",
+            "j+21",
+            "3 à 5",
+            "double codage",
+            "recaps/ch{nn}-recap.md",
+            "10 à 15",
+            "solutions/ch{nn}-{slug}-sol.tex",
+            "appendix-synthesis.tex",
+            "solutions/synthesis-sol.tex",
+            "tikz",
+            "pgfplots",
+            "diagram-design",
+            "export-diagrams",
+            "figures/specs/ch{nn}-fig{yy}.md",
+        ]
+        for token in required_tokens:
+            self.assertIn(token, lowered, f"lesson-pedagogy.md must document {token!r}")
+
+        # Must specify 1 batched call per chapter (never 1 agent per diagram)
+        self.assertTrue(
+            "par chapitre" in lowered and ("groupé" in lowered or "lot" in lowered),
+            "lesson-pedagogy.md must mandate one batched diagram-design call per chapter",
+        )
+
+    def test_latex_style_documents_preamble_environments_macros_and_layout(self) -> None:
+        self.assertTrue(LATEX_STYLE_MD.is_file(), f"Missing {LATEX_STYLE_MD}")
+        text = LATEX_STYLE_MD.read_text(encoding="utf-8")
+        lowered = text.lower()
+
+        required_symbols = [
+            "intuition",
+            "definition",
+            "exemple",
+            "attention",
+            "aretenir",
+            "exercice",
+            "fichememo",
+            "reactivation",
+            "pretest",
+            r"\writezone",
+            "exempleatrous",
+            r"\blankline",
+            "cascontrastif",
+            r"\contrastpair",
+            "stopexplique",
+            r"\metacogcheck",
+            "booktabs",
+            "enumitem",
+            "appendix-synthesis.tex",
+            "solutions/synthesis-sol.tex",
+            "course_cli.py",
+            "lualatex",
+            "xelatex",
+            "pdflatex",
+            "tectonic",
+            "build.md",
+        ]
+        for sym in required_symbols:
+            self.assertIn(sym.lower(), lowered, f"latex-style.md must document {sym!r}")
+
+        self.assertTrue(
+            "`fr`" in lowered and "`en`" in lowered,
+            "latex-style.md must document fr/en localization",
+        )
+
+    def test_voice_sample_documents_style_pass_and_latex_preservation(self) -> None:
+        self.assertTrue(VOICE_SAMPLE_MD.is_file(), f"Missing {VOICE_SAMPLE_MD}")
+        text = VOICE_SAMPLE_MD.read_text(encoding="utf-8")
+        lowered = text.lower()
+
+        for expected in (
+            "humanizer",
+            "file mode",
+            "glossary.md",
+            "appendix-synthesis.tex",
+            "solutions/synthesis-sol.tex",
+            "style_pass",
+            "lstlisting",
+            "verbatim",
+        ):
+            self.assertIn(expected, lowered, f"voice-sample.md must document {expected!r}")
+
+        # 4-step standalone procedure
+        for step_num in ("1.", "2.", "3.", "4."):
+            self.assertIn(step_num, text, f"voice-sample.md must include step {step_num} of standalone procedure")
+
+    def test_production_skill_preserves_strict_partition(self) -> None:
+        md_files = iter_skill_markdown_files(WRITE_SKILL_DIR)
+        self.assertTrue(md_files)
+        for md_file in md_files:
+            content = md_file.read_text(encoding="utf-8")
+            self.assertNotIn("❓ **Q1**", content, f"Framing interview leaked into {md_file.name}")
+            self.assertNotIn(
+                "## Savoir (Sources primaires)",
+                content,
+                f"RESOURCES.md contract template leaked into {md_file.name}",
+            )
+
+    def test_production_internal_references_exist_in_skill_directory(self) -> None:
+        ref_pattern = re.compile(r"`((?:references|resources|scripts)/[^`\s]+)`")
+        md_files = iter_skill_markdown_files(WRITE_SKILL_DIR)
+        self.assertTrue(md_files)
+        concrete_refs_found = 0
+        for md_file in md_files:
+            content = md_file.read_text(encoding="utf-8")
+            for match in ref_pattern.finditer(content):
+                rel_path = match.group(1)
+                if "..." in rel_path or "{" in rel_path or "*" in rel_path:
+                    continue
+                concrete_refs_found += 1
+                target = WRITE_SKILL_DIR / rel_path
+                self.assertTrue(
+                    target.exists(),
+                    f"{md_file.relative_to(REPO_ROOT)} references missing path {rel_path}",
+                )
+        self.assertGreaterEqual(
+            concrete_refs_found,
+            6,
+            "Expected concrete internal references to guides, preamble templates, and scripts",
+        )
+
+    def test_production_no_hardcoded_model_names_or_tiers(self) -> None:
+        forbidden_patterns = [
+            r"\bclaude-[a-z0-9.-]+",
+            r"\bgpt-[a-z0-9.-]+",
+            r"\bgemini-[a-z0-9.-]+",
+            r"\b(?:sonnet|opus|haiku)\b",
+            r"\bo1-(?:mini|preview)\b",
+            r"\bo3-(?:mini|pro)\b",
+            r"\bllama-[0-9]",
+            r"\bflash_lite\b",
+            r"""model\s*=\s*["'](?:flash|pro|lite|mini|fast|heavy)["']""",
+        ]
+        combined = re.compile("|".join(forbidden_patterns), re.IGNORECASE)
+        files = sorted(
+            [p for p in WRITE_SKILL_DIR.rglob("*") if p.is_file() and p.suffix in (".md", ".py")]
+        )
+        self.assertTrue(files)
+        for path in files:
+            content = path.read_text(encoding="utf-8")
+            match = combined.search(content)
+            if match is not None:
+                self.fail(
+                    f"Hardcoded model name/tier {match.group(0)!r} found in {path.relative_to(REPO_ROOT)}"
+                )
+
+        # Also inspect AST of build_course.py to ensure every agent(..., model=...) uses "inherit"
+        self.assertTrue(BUILD_COURSE_PY.is_file(), f"Missing {BUILD_COURSE_PY}")
+        tree = ast.parse(BUILD_COURSE_PY.read_text(encoding="utf-8"), filename=str(BUILD_COURSE_PY))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "agent":
+                for kw in node.keywords:
+                    if kw.arg == "model":
+                        self.assertIsInstance(
+                            kw.value,
+                            ast.Constant,
+                            "agent(model=...) must be literal 'inherit' if specified",
+                        )
+                        self.assertEqual(
+                            kw.value.value,
+                            "inherit",
+                            f"agent(model=...) must be 'inherit', got {kw.value.value!r}",
+                        )
+
+    def test_build_course_ast_and_orchestration_contract(self) -> None:
+        self.assertTrue(BUILD_COURSE_PY.is_file(), f"Missing {BUILD_COURSE_PY}")
+        source = BUILD_COURSE_PY.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(BUILD_COURSE_PY))
+
+        call_names: set[str] = set()
+        parallel_calls: list[ast.Call] = []
+        uses_subprocess_run = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name):
+                    call_names.add(node.func.id)
+                    if node.func.id == "parallel":
+                        parallel_calls.append(node)
+                elif isinstance(node.func, ast.Attribute):
+                    call_names.add(node.func.attr)
+                    if (
+                        isinstance(node.func.value, ast.Name)
+                        and node.func.value.id == "subprocess"
+                        and node.func.attr == "run"
+                    ):
+                        uses_subprocess_run = True
+
+        for required_primitive in ("phase", "log", "agent", "parallel", "pipeline"):
+            self.assertIn(
+                required_primitive,
+                call_names,
+                f"build_course.py must use run_workflow primitive {required_primitive!r}",
+            )
+        self.assertTrue(uses_subprocess_run, "build_course.py must invoke course_cli.py via subprocess.run")
+
+        # Must invoke all 5 deterministic course_cli.py subcommands
+        for subcmd in ("init", "export-diagrams", "verify", "assemble", "compile"):
+            self.assertIn(subcmd, source, f"build_course.py must invoke course_cli.py {subcmd!r}")
+
+        # Must NEVER fan out parallel over individual diagrams (only over chapters)
+        self.assertNotIn("all_diagrams", source, "build_course.py must not fan out per-diagram")
+        for p_call in parallel_calls:
+            if p_call.args:
+                arg_src = ast.unparse(p_call.args[0]).lower()
+                self.assertNotIn(
+                    "diagram",
+                    arg_src.replace("chapters_with_diagrams", "chapters"),
+                    f"parallel() must batch per chapter, not per diagram: {ast.unparse(p_call)}",
+                )
+
+        # Must include synthesis appendix, conditional style_pass, recap/transition-only micro-coherence,
+        # and conditional LaTeX fix agent
+        for required_token in (
+            "appendix-synthesis.tex",
+            "solutions/synthesis-sol.tex",
+            "style_pass",
+            "recaps",
+            "verify",
+            "compile",
+        ):
+            self.assertIn(required_token, source, f"build_course.py must handle {required_token!r}")
+
+        # Micro-coherence must read boundary windows (not full chapters)
+        self.assertTrue(
+            "25" in source and "transition" in source.lower(),
+            "build_course.py micro-coherence pass must read only recaps and ~25-line chapter boundaries",
+        )
+
+    def test_manifest_schema_parity_between_skills(self) -> None:
+        contract = SYLLABUS_CONTRACT_MD.read_text(encoding="utf-8")
+        json_blocks = re.findall(r"```json\s*\n(.*?)\n```", contract, re.DOTALL)
+        manifest_example = next(
+            json.loads(b)
+            for b in json_blocks
+            if isinstance(json.loads(b), dict) and "chapters" in json.loads(b)
+        )
+        manifest_keys = set(manifest_example.keys())
+        chapter_keys = set(manifest_example["chapters"][0].keys())
+
+        cli_source = COURSE_CLI_PY.read_text(encoding="utf-8")
+        build_source = BUILD_COURSE_PY.read_text(encoding="utf-8")
+        skill_source = WRITE_SKILL_MD.read_text(encoding="utf-8")
+
+        for key in manifest_keys:
+            self.assertIn(key, cli_source, f"course_cli.py missing manifest key {key!r}")
+            self.assertIn(key, build_source, f"build_course.py missing manifest key {key!r}")
+            self.assertIn(key, skill_source, f"professor-write-it SKILL.md missing manifest key {key!r}")
+
+        for ch_key in chapter_keys:
+            self.assertIn(ch_key, cli_source, f"course_cli.py missing chapter key {ch_key!r}")
+            self.assertIn(ch_key, build_source, f"build_course.py missing chapter key {ch_key!r}")
 
 
 if __name__ == "__main__":
