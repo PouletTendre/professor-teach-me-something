@@ -38,6 +38,7 @@ LOCALE_CONFIG: dict[str, dict[str, Any]] = {
             "ProfTitleAttention": "Attention",
             "ProfTitleARetenir": "À retenir",
             "ProfTitleExercice": "Exercice",
+            "ProfTitleSynthese": "Problème de synthèse",
             "ProfTitleFicheMemo": "Fiche mémo",
             "ProfTitleReactivation": "Rappel de réactivation",
             "ProfTitlePretest": "Pré-test --- Essayez avant de lire",
@@ -68,6 +69,24 @@ LOCALE_CONFIG: dict[str, dict[str, Any]] = {
         "solutions_empty": "Aucun corrigé disponible.",
         "solutions_chapter_prefix": "Chapitre",
         "solutions_synthesis_heading": "Corrigés --- Annexe de synthèse entrelacée",
+        "build_md": {
+            "heading": "Guide de compilation",
+            "intro": "Aucun compilateur LaTeX local n'a été exécuté. Utilisez l'une des deux méthodes ci-dessous pour générer `main.pdf`.",
+            "overleaf_heading": "Option 1 : Importer sur Overleaf (sans installation locale)",
+            "overleaf_steps": (
+                "1. Compresser l'intégralité du dossier du cours en archive `.zip` (en conservant `main.tex`, "
+                "`preamble.tex`, `chapters/`, `solutions/`, `figures/` et `appendix-*.tex`).",
+                "2. Dans Overleaf, cliquer sur **New Project -> Upload Project** et importer le fichier `.zip`.",
+                "3. Ouvrir le **Menu**, sélectionner `main.tex` comme document principal et choisir le compilateur "
+                "**LuaLaTeX** (ou **pdfLaTeX**), puis cliquer sur **Recompile**.",
+            ),
+            "local_heading": "Option 2 : Compilation locale",
+            "local_intro": "Exécuter depuis la racine de ce dossier une fois une distribution TeX installée :",
+            "tectonic_comment": "# Avec Tectonic (gère automatiquement les passes multiples) :",
+            "lualatex_comment": "# Ou avec LuaLaTeX / pdfLaTeX / XeLaTeX (2 passes pour table des matières et renvois) :",
+            "pdflatex_comment": "# Équivalent avec pdflatex :",
+            "standalone_heading": "Chapitres autonomes (optionnel)",
+        },
     },
     "en": {
         "babel": "english",
@@ -78,6 +97,7 @@ LOCALE_CONFIG: dict[str, dict[str, Any]] = {
             "ProfTitleAttention": "Caution",
             "ProfTitleARetenir": "Key Takeaway",
             "ProfTitleExercice": "Exercise",
+            "ProfTitleSynthese": "Synthesis Problem",
             "ProfTitleFicheMemo": "Quick Reference",
             "ProfTitleReactivation": "Reactivation Recall",
             "ProfTitlePretest": "Pre-test --- Try Before Reading",
@@ -108,8 +128,30 @@ LOCALE_CONFIG: dict[str, dict[str, Any]] = {
         "solutions_empty": "No solutions available.",
         "solutions_chapter_prefix": "Chapter",
         "solutions_synthesis_heading": "Solutions --- Interleaved Synthesis Appendix",
+        "build_md": {
+            "heading": "Build Guide",
+            "intro": "No local LaTeX compiler was invoked. Use one of the options below to produce `main.pdf`.",
+            "overleaf_heading": "Option 1: Overleaf (3 clicks, zero local install)",
+            "overleaf_steps": (
+                "1. Compress the entire course folder into a `.zip` archive (keeping `main.tex`, `preamble.tex`, "
+                "`chapters/`, `solutions/`, `figures/`, and `appendix-*.tex`).",
+                "2. In Overleaf, click **New Project -> Upload Project** and select the `.zip` file.",
+                "3. Open **Menu**, set **Main document** to `main.tex` and **Compiler** to **LuaLaTeX** "
+                "(or **pdfLaTeX**), then click **Recompile**.",
+            ),
+            "local_heading": "Option 2: Local Compilation",
+            "local_intro": "Run from this course directory once a TeX distribution is installed:",
+            "tectonic_comment": "# Recommended (Tectonic handles multiple passes automatically):",
+            "lualatex_comment": "# Or LuaLaTeX / pdfLaTeX / XeLaTeX (run twice for table of contents and cross-references):",
+            "pdflatex_comment": "# Equivalent with pdflatex:",
+            "standalone_heading": "Standalone Chapters (Optional)",
+        },
     },
 }
+
+_GLOSSARY_TERM_RE = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*\s*:?\s*(.*)$")
+_GLOSSARY_AVOID_RE = re.compile(r"^_(?:À éviter|Avoid)_\s*:\s*(.+)$", re.IGNORECASE)
+_GLOSSARY_NOTE_RE = re.compile(r"^_(?:Note d'ambiguïté|Ambiguity note)_\s*:\s*(.+)$", re.IGNORECASE)
 
 
 class CliError(Exception):
@@ -372,16 +414,20 @@ def parse_mission_summary(mission_path: Path) -> tuple[list[str], list[str]]:
     return why_lines, criteria
 
 
-def generate_glossary_tex(course_dir: Path, language: str) -> str:
-    """Convert GLOSSARY.md into safely escaped `appendix-glossary.tex`."""
-    cfg = LOCALE_CONFIG[language]
-    title = cfg["glossary_title"]
-    lines = [
+def format_unnumbered_chapter(title: str) -> list[str]:
+    """Return LaTeX header lines for an unnumbered chapter included in the TOC and running header."""
+    return [
         f"\\chapter*{{{title}}}",
         f"\\addcontentsline{{toc}}{{chapter}}{{{title}}}",
         f"\\markboth{{{title}}}{{{title}}}",
         "",
     ]
+
+
+def generate_glossary_tex(course_dir: Path, language: str) -> str:
+    """Convert GLOSSARY.md into safely escaped `appendix-glossary.tex`."""
+    cfg = LOCALE_CONFIG[language]
+    lines = format_unnumbered_chapter(cfg["glossary_title"])
 
     glossary_path = course_dir / "GLOSSARY.md"
     if not glossary_path.is_file():
@@ -394,10 +440,6 @@ def generate_glossary_tex(course_dir: Path, language: str) -> str:
     current_entry: dict[str, Any] | None = None
     in_terms_section = False
 
-    term_header_re = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*\s*:?\s*(.*)$")
-    avoid_re = re.compile(r"^_(?:À éviter|Avoid)_\s*:\s*(.+)$", re.IGNORECASE)
-    note_re = re.compile(r"^_(?:Note d'ambiguïté|Ambiguity note)_\s*:\s*(.+)$", re.IGNORECASE)
-
     for raw in raw_lines:
         stripped = raw.strip()
         if stripped.startswith("# "):
@@ -408,8 +450,8 @@ def generate_glossary_tex(course_dir: Path, language: str) -> str:
         if not stripped:
             continue
 
-        term_match = term_header_re.match(stripped)
-        if term_match and not avoid_re.match(stripped) and not note_re.match(stripped):
+        term_match = _GLOSSARY_TERM_RE.match(stripped)
+        if term_match and not _GLOSSARY_AVOID_RE.match(stripped) and not _GLOSSARY_NOTE_RE.match(stripped):
             if current_entry is not None:
                 entries.append(current_entry)
             rest = term_match.group(2).strip()
@@ -423,11 +465,11 @@ def generate_glossary_tex(course_dir: Path, language: str) -> str:
             continue
 
         if current_entry is not None:
-            avoid_match = avoid_re.match(stripped)
+            avoid_match = _GLOSSARY_AVOID_RE.match(stripped)
             if avoid_match:
                 current_entry["avoid"] = avoid_match.group(1).strip()
                 continue
-            note_match = note_re.match(stripped)
+            note_match = _GLOSSARY_NOTE_RE.match(stripped)
             if note_match:
                 current_entry["note"] = note_match.group(1).strip()
                 continue
@@ -470,13 +512,7 @@ def generate_glossary_tex(course_dir: Path, language: str) -> str:
 def generate_resources_tex(course_dir: Path, language: str) -> str:
     """Convert RESOURCES.md into safely escaped `appendix-resources.tex`."""
     cfg = LOCALE_CONFIG[language]
-    title = cfg["resources_title"]
-    lines = [
-        f"\\chapter*{{{title}}}",
-        f"\\addcontentsline{{toc}}{{chapter}}{{{title}}}",
-        f"\\markboth{{{title}}}{{{title}}}",
-        "",
-    ]
+    lines = format_unnumbered_chapter(cfg["resources_title"])
 
     resources_path = course_dir / "RESOURCES.md"
     if not resources_path.is_file():
@@ -537,13 +573,7 @@ def generate_solutions_tex(course_dir: Path, manifest: dict[str, Any]) -> str:
     """Generate `appendix-solutions.tex` from chapter solutions and optional synthesis solutions."""
     language = manifest["language"]
     cfg = LOCALE_CONFIG[language]
-    title = cfg["solutions_title"]
-    lines = [
-        f"\\chapter*{{{title}}}",
-        f"\\addcontentsline{{toc}}{{chapter}}{{{title}}}",
-        f"\\markboth{{{title}}}{{{title}}}",
-        "",
-    ]
+    lines = format_unnumbered_chapter(cfg["solutions_title"])
 
     found_any = False
     for ch in manifest["chapters"]:
@@ -580,13 +610,9 @@ def generate_spaced_grid_tex(manifest: dict[str, Any]) -> str:
     language = manifest["language"]
     cfg = LOCALE_CONFIG[language]
     d1, d2, d3, d4 = cfg["grid_intervals"]
-    title = cfg["grid_title"]
 
     lines = [
-        f"\\chapter*{{{title}}}",
-        f"\\addcontentsline{{toc}}{{chapter}}{{{title}}}",
-        f"\\markboth{{{title}}}{{{title}}}",
-        "",
+        *format_unnumbered_chapter(cfg["grid_title"]),
         escape_latex_text(cfg["grid_intro"]),
         "",
         r"\vspace{0.8em}",
@@ -687,89 +713,63 @@ def generate_main_tex(course_dir: Path, manifest: dict[str, Any]) -> str:
 
 
 def generate_standalone_wrapper(stem: str, chapter_number: int) -> str:
-    """Render standalone `.tex` wrapper for a single chapter."""
-    return (
-        f"% Standalone chapter wrapper for {stem}\n"
-        "\\documentclass[11pt,a4paper]{report}\n"
-        "\\usepackage{xr-hyper}\n"
-        "\\input{../preamble.tex}\n"
-        "\\graphicspath{{../}}\n"
-        "\\IfFileExists{../main.aux}{\\externaldocument{../main}}{}\n\n"
-        "\\begin{document}\n"
-        f"\\setcounter{{chapter}}{{{max(0, chapter_number - 1)}}}\n"
-        f"\\input{{{stem}.tex}}\n"
-        "\\end{document}\n"
-    )
+    """Render standalone `.tex` wrapper for a single chapter from `resources/chapter-standalone.tex`."""
+    if not STANDALONE_TEMPLATE.is_file():
+        raise CliError(f"Missing standalone template: {STANDALONE_TEMPLATE}")
+    template = STANDALONE_TEMPLATE.read_text(encoding="utf-8")
+    chapter_counter = f"\\setcounter{{chapter}}{{{max(0, chapter_number - 1)}}}"
+    chapter_input = f"\\input{{{stem}.tex}}"
+    if r"\setcounter{chapter}{0}" not in template or r"\input{chXX-slug.tex}" not in template:
+        raise CliError(f"Expected placeholders not found in {STANDALONE_TEMPLATE}")
+    rendered = template.replace(r"\setcounter{chapter}{0}", chapter_counter, 1)
+    rendered = rendered.replace(r"\input{chXX-slug.tex}", chapter_input, 1)
+    return rendered if rendered.endswith("\n") else rendered + "\n"
 
 
-def generate_build_md(course_dir: Path, manifest: dict[str, Any] | None) -> str:
+def generate_build_md(
+    course_dir: Path,
+    manifest: dict[str, Any] | None,
+    *,
+    build_standalone: bool | None = None,
+) -> str:
     """Generate `<course_dir>/BUILD.md` with local and Overleaf instructions."""
     language = manifest["language"] if manifest else "fr"
     title = manifest["title"] if manifest else course_dir.name
+    bcfg = LOCALE_CONFIG[language]["build_md"]
+    include_standalone = (
+        build_standalone
+        if build_standalone is not None
+        else bool(manifest.get("build_standalone_chapters", True) if manifest else False)
+    )
     standalone_cmds = ""
-    if manifest and manifest.get("build_standalone_chapters", True):
+    if manifest and include_standalone:
         stems = [resolve_chapter_stem(course_dir, ch) for ch in manifest["chapters"]]
         if stems:
             cmd_lines = "\n".join(
                 f"lualatex -interaction=nonstopmode -halt-on-error {stem}-standalone.tex"
                 for stem in stems
             )
-            if language == "fr":
-                standalone_cmds = (
-                    "\n### Chapitres autonomes (optionnel)\n\n"
-                    "```bash\ncd chapters\n"
-                    f"{cmd_lines}\n```\n"
-                )
-            else:
-                standalone_cmds = (
-                    "\n### Standalone Chapters (Optional)\n\n"
-                    "```bash\ncd chapters\n"
-                    f"{cmd_lines}\n```\n"
-                )
+            standalone_cmds = (
+                f"\n### {bcfg['standalone_heading']}\n\n"
+                "```bash\ncd chapters\n"
+                f"{cmd_lines}\n```\n"
+            )
 
-    if language == "en":
-        return (
-            f"# Build Guide — {title}\n\n"
-            "No local LaTeX compiler was invoked. Use one of the options below to produce `main.pdf`.\n\n"
-            "## Option 1: Overleaf (3 clicks, zero local install)\n\n"
-            "1. Compress the entire course folder into a `.zip` archive (keeping `main.tex`, `preamble.tex`, "
-            "`chapters/`, `solutions/`, `figures/`, and `appendix-*.tex`).\n"
-            "2. In Overleaf, click **New Project -> Upload Project** and select the `.zip` file.\n"
-            "3. Open **Menu**, set **Main document** to `main.tex` and **Compiler** to **LuaLaTeX** "
-            "(or **pdfLaTeX**), then click **Recompile**.\n\n"
-            "## Option 2: Local Compilation\n\n"
-            "Run from this course directory once a TeX distribution is installed:\n\n"
-            "```bash\n"
-            "# Recommended (Tectonic handles multiple passes automatically):\n"
-            "tectonic main.tex\n\n"
-            "# Or LuaLaTeX / pdfLaTeX / XeLaTeX (run twice for table of contents and cross-references):\n"
-            "lualatex -interaction=nonstopmode -halt-on-error main.tex\n"
-            "lualatex -interaction=nonstopmode -halt-on-error main.tex\n\n"
-            "# Equivalent with pdflatex:\n"
-            "pdflatex -interaction=nonstopmode -halt-on-error main.tex\n"
-            "pdflatex -interaction=nonstopmode -halt-on-error main.tex\n"
-            "```\n"
-            f"{standalone_cmds}"
-        )
-
+    overleaf_block = "\n".join(bcfg["overleaf_steps"])
     return (
-        f"# Guide de compilation — {title}\n\n"
-        "Aucun compilateur LaTeX local n'a été exécuté. Utilisez l'une des deux méthodes ci-dessous pour générer `main.pdf`.\n\n"
-        "## Option 1 : Importer sur Overleaf (sans installation locale)\n\n"
-        "1. Compresser l'intégralité du dossier du cours en archive `.zip` (en conservant `main.tex`, "
-        "`preamble.tex`, `chapters/`, `solutions/`, `figures/` et `appendix-*.tex`).\n"
-        "2. Dans Overleaf, cliquer sur **New Project -> Upload Project** et importer le fichier `.zip`.\n"
-        "3. Ouvrir le **Menu**, sélectionner `main.tex` comme document principal et choisir le compilateur "
-        "**LuaLaTeX** (ou **pdfLaTeX**), puis cliquer sur **Recompile**.\n\n"
-        "## Option 2 : Compilation locale\n\n"
-        "Exécuter depuis la racine de ce dossier une fois une distribution TeX installée :\n\n"
+        f"# {bcfg['heading']} — {title}\n\n"
+        f"{bcfg['intro']}\n\n"
+        f"## {bcfg['overleaf_heading']}\n\n"
+        f"{overleaf_block}\n\n"
+        f"## {bcfg['local_heading']}\n\n"
+        f"{bcfg['local_intro']}\n\n"
         "```bash\n"
-        "# Avec Tectonic (gère automatiquement les passes multiples) :\n"
+        f"{bcfg['tectonic_comment']}\n"
         "tectonic main.tex\n\n"
-        "# Ou avec LuaLaTeX / pdfLaTeX / XeLaTeX (2 passes pour table des matières et renvois) :\n"
+        f"{bcfg['lualatex_comment']}\n"
         "lualatex -interaction=nonstopmode -halt-on-error main.tex\n"
         "lualatex -interaction=nonstopmode -halt-on-error main.tex\n\n"
-        "# Équivalent avec pdflatex :\n"
+        f"{bcfg['pdflatex_comment']}\n"
         "pdflatex -interaction=nonstopmode -halt-on-error main.tex\n"
         "pdflatex -interaction=nonstopmode -halt-on-error main.tex\n"
         "```\n"
@@ -858,8 +858,9 @@ def cmd_assemble(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     main_path = course_dir / "main.tex"
     main_path.write_text(generate_main_tex(course_dir, manifest), encoding="utf-8")
 
+    build_standalone = manifest["build_standalone_chapters"] if args.standalone is None else args.standalone
     standalone_files: list[str] = []
-    if manifest["build_standalone_chapters"]:
+    if build_standalone:
         for ch in manifest["chapters"]:
             stem = resolve_chapter_stem(course_dir, ch)
             sa_rel = f"chapters/{stem}-standalone.tex"
@@ -887,6 +888,16 @@ def cmd_assemble(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     return 0, report
 
 
+def _is_missing_image_log_line(text: str) -> bool:
+    """Return True if a LaTeX log line or error message reports a missing graphic file."""
+    return (
+        ("File `" in text and "not found" in text)
+        or "Cannot determine size of graphic" in text
+        or "Unable to load picture or PDF file" in text
+        or "Error: Cannot read image" in text
+    )
+
+
 def parse_latex_log(log_text: str, source_rel: str) -> dict[str, Any]:
     """Parse LaTeX `.log` / command output for errors, undefined refs, missing images, overfull hboxes."""
     errors: list[dict[str, str]] = []
@@ -911,11 +922,7 @@ def parse_latex_log(log_text: str, source_rel: str) -> dict[str, Any]:
                     "context": context,
                 }
             )
-            if (
-                ("File `" in msg and "not found" in msg)
-                or "Cannot determine size of graphic" in msg
-                or "Unable to load picture or PDF file" in msg
-            ):
+            if _is_missing_image_log_line(msg):
                 missing_images.append({"file": source_rel, "message": msg})
         elif "LaTeX Warning: Reference " in line and "undefined" in line:
             undefined_refs.append({"file": source_rel, "message": line.strip()})
@@ -924,12 +931,7 @@ def parse_latex_log(log_text: str, source_rel: str) -> dict[str, Any]:
         elif "There were undefined references" in line:
             if not any("Reference" in r["message"] for r in undefined_refs):
                 undefined_refs.append({"file": source_rel, "message": line.strip()})
-        elif (
-            ("File `" in line and "not found" in line)
-            or "Cannot determine size of graphic" in line
-            or "Unable to load picture or PDF file" in line
-            or "Error: Cannot read image" in line
-        ):
+        elif _is_missing_image_log_line(line):
             missing_images.append({"file": source_rel, "message": line.strip()})
         else:
             overfull_match = re.search(r"Overfull \\hbox \(([0-9]+(?:\.[0-9]+)?)pt too wide\)", line)
@@ -1044,6 +1046,22 @@ def compile_single_tex(
     }
 
 
+def _compile_error_report(engine: str, message: str) -> dict[str, Any]:
+    """Build a structured compile error payload for early preflight failures."""
+    return {
+        "status": "error",
+        "command": "compile",
+        "engine_used": engine,
+        "pdf_path": None,
+        "standalone_pdfs": [],
+        "page_count": 0,
+        "errors": [{"file": "main.tex", "message": message, "context": ""}],
+        "undefined_references": [],
+        "missing_images": [],
+        "warnings": [],
+    }
+
+
 def cmd_compile(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     """Compile main.tex and standalone chapter wrappers, or emit BUILD.md when engine=none."""
     course_dir = Path(args.course_dir).resolve()
@@ -1055,9 +1073,22 @@ def cmd_compile(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         manifest = load_course_manifest(course_dir)
 
     engine = detect_latex_engine(args.engine)
+    main_tex_path = course_dir / "main.tex"
+    if not main_tex_path.is_file():
+        return 1, _compile_error_report(
+            engine,
+            f"Missing assembled main.tex in {course_dir}; run 'assemble' first.",
+        )
+
+    default_standalone = manifest["build_standalone_chapters"] if manifest else True
+    build_standalone = default_standalone if args.standalone is None else args.standalone
+
     if engine == "none":
         build_md = course_dir / "BUILD.md"
-        build_md.write_text(generate_build_md(course_dir, manifest), encoding="utf-8")
+        build_md.write_text(
+            generate_build_md(course_dir, manifest, build_standalone=build_standalone),
+            encoding="utf-8",
+        )
         return 0, {
             "status": "ok",
             "command": "compile",
@@ -1073,18 +1104,7 @@ def cmd_compile(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         }
 
     if shutil.which(engine) is None:
-        return 1, {
-            "status": "error",
-            "command": "compile",
-            "engine_used": engine,
-            "pdf_path": None,
-            "standalone_pdfs": [],
-            "page_count": 0,
-            "errors": [{"file": "main.tex", "message": f"Requested engine {engine!r} is not installed on PATH", "context": ""}],
-            "undefined_references": [],
-            "missing_images": [],
-            "warnings": [],
-        }
+        return 1, _compile_error_report(engine, f"Requested engine {engine!r} is not installed on PATH")
 
     main_res = compile_single_tex(course_dir / "main.tex", "main.tex", engine, args.timeout)
     all_errors = list(main_res["errors"])
@@ -1094,7 +1114,6 @@ def cmd_compile(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     standalone_pdfs: list[str] = []
 
     main_ok = not all_errors and not all_undef and not all_missing and main_res["pdf_path"] is not None
-    build_standalone = manifest["build_standalone_chapters"] if manifest else True
 
     if main_ok and build_standalone:
         if manifest:
@@ -1477,9 +1496,6 @@ def check_includegraphics(
     return anomalies
 
 
-_GLOSSARY_TERM_RE = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*\s*:?\s*(.*)$")
-_GLOSSARY_AVOID_RE = re.compile(r"^_(?:À éviter|Avoid)_\s*:\s*(.+)$", re.IGNORECASE)
-
 # Commands whose arguments are code/paths/identifiers rather than prose
 _STRIP_TWO_ARG_CMDS = {"setcounter", "markboth"}
 _STRIP_THREE_ARG_CMDS = {"addcontentsline"}
@@ -1797,6 +1813,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_asm = subparsers.add_parser("assemble", help="Assemble main.tex, appendices, and standalones.")
     p_asm.add_argument("course_dir", help="Path to the course directory.")
+    p_asm.add_argument(
+        "--standalone",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override course.json build_standalone_chapters for standalone chapter wrappers.",
+    )
     p_asm.add_argument("--json", action="store_true", help="Print JSON output.")
 
     p_comp = subparsers.add_parser("compile", help="Compile PDFs or generate BUILD.md if engine=none.")
@@ -1812,6 +1834,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=60,
         help="Timeout in seconds per compilation pass (default: 60).",
+    )
+    p_comp.add_argument(
+        "--standalone",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override course.json build_standalone_chapters for standalone chapter PDFs.",
     )
     p_comp.add_argument("--json", action="store_true", help="Print JSON output.")
 

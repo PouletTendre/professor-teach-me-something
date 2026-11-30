@@ -48,21 +48,31 @@ Tous les chemins internes ci-dessous (`references/...`, `resources/...`, `script
 
 ## Étape 3 — Chaîne de production et orchestration adaptative
 
-Choisir le mode adapté aux outils disponibles dans la session. Dans tous les modes, consulter les guides uniques du skill :
-- `references/lesson-pedagogy.md` (7 mécanismes sur papier A4, 3–5 notions/chapitre, format court `recaps/ch{NN}-recap.md`, politique hybride TikZ vs `diagram-design` groupé par chapitre),
-- `references/latex-style.md` (environnements/macros de `resources/preamble.tex`, localisation `fr`/`en`, règles d'hygiène, `appendix-synthesis.tex`),
-- `references/voice-sample.md` (préservation LaTeX/glossaire et procédure autonome si `humanizer` absent).
+### Sélection du mode d'orchestration
 
-### Étapes logiques communes aux 3 modes
+1. **Mode 1 — `run_workflow` (prioritaire si l'outil `run_workflow` est disponible)** :
+   Déléguer toute la chaîne à `scripts/build_course.py` (qui transmet à chaque sous-agent les guides utiles selon l'étape) avec :
+   - `ScriptPath`: `"<skill_dir>/scripts/build_course.py"`
+   - `Cwd`: `"<course_dir>"`
+   - `Description`: `"Production du manuel imprimable depuis <course_dir>"`
+   - `Args`: objet JSON contenant `course_dir`, `skill_dir`, `diagram_skill_dir` (`null` si absent), `humanizer_skill_path` (`null` si absent), `style_pass`, `latex_engine` (issu d'`init`), `playwright_available`, `build_standalone_chapters`, `only_missing`.
+2. **Mode 2 — Sous-agents natifs (`invoke_subagent`, si `run_workflow` est absent)** :
+   Exécuter les **7 stades canoniques** ci-dessous via `invoke_subagent` (`model: "inherit"` sur chaque appel) : stade 1 séquentiel, stades 2 et 4 parallélisés (par chapitre ou par cible), stades 3, 5 et 7 en appel léger ciblé, et stade 6 directement via `course_cli.py`.
+3. **Mode 3 — Repli séquentiel mono-contexte (si ni `run_workflow` ni sous-agents ne sont disponibles)** :
+   Exécuter ces mêmes **7 stades canoniques** dans la conversation courante en lisant uniquement `recaps/ch*.md` entre chapitres.
+
+### Stades canoniques de production (Modes 2 et 3)
+
+Consulter avant le stade 1 les deux guides permanents de rédaction : `references/lesson-pedagogy.md` et `references/latex-style.md`.
 
 1. **Rédaction séquentielle des chapitres** : pour chaque chapitre (dans l'ordre), lire `MISSION.md`, `RESOURCES.md`, `syllabus.md`, `GLOSSARY.md` et les `recaps/ch*-recap.md` précédents, puis écrire `chapters/{stem}.tex`, `solutions/{stem}-sol.tex`, `recaps/ch{NN}-recap.md` (10–15 lignes max) et — uniquement lorsque `diagram-design` + Playwright sont actifs et que `syllabus.md` prévoit des schémas complexes — les fiches `figures/specs/ch{NN}-fig{YY}.md`.
-2. **Schémas complexes groupés + export CLI** : si `diagram-design` (et Playwright) est actif et qu'un chapitre possède des fiches dans `figures/specs/`, lancer **un seul appel `diagram-design` par chapitre** (jamais 1 agent par figure) pour produire tous les `figures/src/ch{NN}-fig{YY}.html` du chapitre, puis exécuter en lot (0 token) :
+2. **Schémas complexes groupés + export CLI** : si `diagram-design` (et Playwright) est actif et qu'un chapitre possède des fiches dans `figures/specs/`, lancer **un seul appel `diagram-design` par chapitre** pour produire tous les `figures/src/ch{NN}-fig{YY}.html` du chapitre, puis exécuter en lot (0 token) :
    ```bash
    python3 "<skill_dir>/scripts/course_cli.py" export-diagrams "<course_dir>" --diagram-skill-dir "<diagram_skill_dir>" --json
    ```
-3. **Annexe de synthèse entrelacée** : dans un appel léger dédié lisant **uniquement** `MISSION.md`, `GLOSSARY.md` et `recaps/ch*.md`, rédiger `<course_dir>/appendix-synthesis.tex` (4 à 6 problèmes transversaux sans indice de chapitre) et `<course_dir>/solutions/synthesis-sol.tex`.
-4. **Passe style conditionnelle (`style_pass == true`)** : si activée, appliquer en parallèle `humanizer` (File mode) ou la procédure en 4 étapes de `references/voice-sample.md` sur chaque chapitre, ses corrigés, `appendix-synthesis.tex` et `solutions/synthesis-sol.tex`. Ignorer cette étape si `style_pass == false`.
-5. **Micro-contrôle de cohérence** : dans un appel léger ne lisant **que** `recaps/ch*.md` et les fenêtres de transition (~25 premières et dernières lignes de chapitres consécutifs, jamais les chapitres entiers), lisser les transitions inter-chapitres et signaler toute dérive de notation.
+3. **Annexe de synthèse entrelacée** : dans un appel léger dédié lisant **uniquement** `MISSION.md`, `GLOSSARY.md` et `recaps/ch*.md`, rédiger `<course_dir>/appendix-synthesis.tex` (4 à 6 blocs `\begin{synthese}` sans indice de chapitre) et `<course_dir>/solutions/synthesis-sol.tex`.
+4. **Passe style conditionnelle (`style_pass == true`)** : lorsque `style_pass` vaut `true`, consulter `references/voice-sample.md` et appliquer en parallèle `humanizer` (File mode) ou la procédure en 4 étapes de `references/voice-sample.md` sur chaque chapitre, ses corrigés, `appendix-synthesis.tex` et `solutions/synthesis-sol.tex`. Passer directement au stade 5 si `style_pass == false`.
+5. **Micro-contrôle de cohérence** : en lisant **uniquement** `recaps/ch*.md` et les fenêtres de transition (~25 premières et dernières lignes de chapitres consécutifs), lisser les transitions inter-chapitres et aligner les notations sur `GLOSSARY.md`.
 6. **Assemblage, vérification et compilation (0 token)** : exécuter dans l'ordre :
    ```bash
    python3 "<skill_dir>/scripts/course_cli.py" assemble "<course_dir>" --json
@@ -70,20 +80,7 @@ Choisir le mode adapté aux outils disponibles dans la session. Dans tous les mo
    python3 "<skill_dir>/scripts/course_cli.py" compile "<course_dir>" --json
    ```
    Si `latex_engine == "none"`, `compile` génère `<course_dir>/BUILD.md` (compilation locale & Overleaf) et retourne `status: "ok"`.
-7. **Correction LaTeX conditionnelle** : uniquement si `verify` ou `compile` échoue, invoquer un agent ciblé sur les anomalies rapportées, puis relancer `verify`, `assemble` et `compile` (avec tentatives bornées).
-
-### Sélection du mode d'orchestration
-
-1. **Mode 1 — `run_workflow` (prioritaire si l'outil `run_workflow` est disponible)** :
-   Appeler `run_workflow` avec :
-   - `ScriptPath`: `"<skill_dir>/scripts/build_course.py"`
-   - `Cwd`: `"<course_dir>"`
-   - `Description`: `"Production du manuel imprimable depuis <course_dir>"`
-   - `Args`: objet JSON contenant `course_dir`, `skill_dir`, `diagram_skill_dir` (`null` si absent), `humanizer_skill_path` (`null` si absent), `style_pass`, `latex_engine` (issu d'`init`), `playwright_available`, `build_standalone_chapters`, `only_missing`.
-2. **Mode 2 — Sous-agents natifs (`invoke_subagent`, si `run_workflow` est absent)** :
-   Exécuter les mêmes 7 étapes via `invoke_subagent` (avec `model: "inherit"` sur chaque appel) : enchaînement séquentiel pour les chapitres, `1` sous-agent par chapitre pour les schémas `diagram-design` groupés, `1` sous-agent léger pour `appendix-synthesis.tex`, sous-agents parallèles pour la **Passe style**, `1` sous-agent de micro-cohérence sur `recaps/` + transitions, appels directs à `course_cli.py`, et sous-agent de correction uniquement en cas d'erreur.
-3. **Mode 3 — Repli séquentiel mono-contexte (si ni `run_workflow` ni sous-agents ne sont disponibles)** :
-   Exécuter les mêmes 7 étapes dans la conversation courante en lisant `recaps/ch*.md` entre chapitres et en appelant `course_cli.py` pour `init`, `export-diagrams`, `assemble`, `verify` et `compile`.
+7. **Correction LaTeX conditionnelle** : uniquement si `verify` ou `compile` échoue, corriger les anomalies ciblées puis relancer `verify`, `assemble` et `compile` (avec tentatives bornées).
 
 **Critère de fin :**
 - `course_cli.py verify` retourne `status: "ok"` (`anomaly_count == 0`).

@@ -43,7 +43,7 @@ Chaque chapitre respecte strictement son périmètre dans `syllabus.md` (3 à 5 
 ## 3. Annexe de synthèse entrelacée (`appendix-synthesis.tex`)
 
 - Produite en fin de rédaction par un appel léger dédié lisant uniquement `MISSION.md`, `GLOSSARY.md` et les `recaps/ch*.md`.
-- Contient **4 à 6 problèmes transversaux** combinant les notions de plusieurs chapitres, présentés avec des titres neutres **sans aucun indice de chapitre ni de méthode**.
+- Contient **4 à 6 problèmes transversaux** combinant les notions de plusieurs chapitres, rédigés avec l'environnement dédié `\begin{synthese}[<titre neutre>] ... \metacogcheck \end{synthese}` (compteur autonome `S1..Sk` **sans aucun indice de chapitre ni de méthode**).
 - Tous leurs corrigés détaillés (expliquant aussi *comment reconnaître la bonne méthode*) sont écrits dans `solutions/synthesis-sol.tex`, inclus automatiquement dans `appendix-solutions.tex` par `course_cli.py assemble`.
 
 ## 4. Format court des Récapitulatifs de chapitre (`recaps/ch{NN}-recap.md`)

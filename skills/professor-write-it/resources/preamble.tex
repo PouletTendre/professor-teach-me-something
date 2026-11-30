@@ -15,6 +15,7 @@
 \newcommand{\ProfTitleAttention}{Attention}
 \newcommand{\ProfTitleARetenir}{À retenir}
 \newcommand{\ProfTitleExercice}{Exercice}
+\newcommand{\ProfTitleSynthese}{Problème de synthèse}
 \newcommand{\ProfTitleFicheMemo}{Fiche mémo}
 \newcommand{\ProfTitleReactivation}{Rappel de réactivation}
 \newcommand{\ProfTitlePretest}{Pré-test --- Essayez avant de lire}
@@ -192,6 +193,17 @@
   coltitle=InkColor,
   title={\ProfTitleExercice~\thetcbcounter\ifstrempty{#1}{}{ --- #1}}
 }
+
+\makeatletter
+\newtcolorbox[auto counter, number freestyle={S\noexpand\arabic{\tcbcounter}}]{synthese}[1][]{
+  profbox,
+  colback=white,
+  borderline west={2.5pt}{0pt}{LinkColor!85},
+  coltitle=InkColor,
+  title={\ProfTitleSynthese~\thetcbcounter\ifstrempty{#1}{}{ --- #1}},
+  before upper={\protected@edef\@currentlabel{\thetcbcounter}}
+}
+\makeatother
 
 \newtcolorbox{fichememo}[1][]{
   profbox,

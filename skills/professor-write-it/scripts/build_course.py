@@ -92,18 +92,19 @@ course_path = Path(course_dir)
 skill_dir = _resolve_skill_dir()
 manifest = _read_manifest(course_path)
 
-chapters = list(args["chapters"]) if args.get("chapters") else list(manifest["chapters"])
-language = str(args.get("language") or manifest["language"] or "fr").strip().lower()
+chapters = list(manifest["chapters"])
+language = str(manifest["language"] or "fr").strip().lower()
 style_pass = (
     bool(args["style_pass"])
     if "style_pass" in args and args["style_pass"] is not None
     else bool(manifest.get("style_pass", True))
 )
-build_standalone_chapters = (
-    bool(args["build_standalone_chapters"])
-    if "build_standalone_chapters" in args and args["build_standalone_chapters"] is not None
-    else bool(manifest.get("build_standalone_chapters", True))
-)
+if "build_standalone_chapters" in args and args["build_standalone_chapters"] is not None:
+    build_standalone_chapters = bool(args["build_standalone_chapters"])
+    standalone_cli_args = ["--standalone"] if build_standalone_chapters else ["--no-standalone"]
+else:
+    build_standalone_chapters = bool(manifest.get("build_standalone_chapters", True))
+    standalone_cli_args = [] if build_standalone_chapters else ["--no-standalone"]
 only_missing = bool(args.get("only_missing", False))
 
 raw_diagram = args.get("diagram_skill_dir")
@@ -370,7 +371,7 @@ synthesis_prompt = f"""Create the **Annexe de synthèse entrelacée** (`{synthes
 
 ## Requirements
 - Write `{synthesis_tex_path}` starting with localized `\\chapter*{{...}}`, `\\addcontentsline{{toc}}{{chapter}}{{...}}`, and `\\markboth{{...}}{{...}}` (no `\\documentclass` or `\\begin{{document}}`).
-- Include 4 to 6 cross-chapter problems using `\\begin{{exercice}}[Neutral Title] ... \\metacogcheck \\end{{exercice}}` with ZERO chapter numbers or method hints.
+- Include 4 to 6 cross-chapter problems using `\\begin{{synthese}}[Neutral Title] ... \\metacogcheck \\end{{synthese}}` (dedicated synthesis counter `S1..Sk` with ZERO chapter numbers or method hints).
 - Write detailed solutions (including how to recognize which method applies) in `{synthesis_sol_path}` using `\\subsection*{{...}}` (no `\\chapter`).
 - Respect `GLOSSARY.md` canonical terms strictly.
 
@@ -503,7 +504,7 @@ Call `finish` with `edited_files` and `summary`.
     log(f"Conditional fix ({stage_name}) applied to {len(fix_res['edited_files'])} file(s): {fix_res['summary']}")
 
 
-asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble")
+asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble", standalone_cli_args)
 if asm_rc != 0:
     raise RuntimeError(f"course_cli.py assemble failed: {asm_report}")
 
@@ -513,21 +514,21 @@ for attempt in range(MAX_FIX_ATTEMPTS):
         break
     phase(f"Stage 8 — Conditional LaTeX fix after verify (attempt {attempt + 1})")
     await run_conditional_fix("verify", ver_report)
-    asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble")
+    asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble", standalone_cli_args)
     ver_rc, ver_report = run_cli(skill_dir, course_dir, "verify")
 
 if ver_rc != 0:
     raise RuntimeError(f"course_cli.py verify still failing after {MAX_FIX_ATTEMPTS} fix attempts: {ver_report}")
 
-comp_rc, comp_report = run_cli(skill_dir, course_dir, "compile", ["--engine", latex_engine])
+comp_rc, comp_report = run_cli(skill_dir, course_dir, "compile", ["--engine", latex_engine, *standalone_cli_args])
 for attempt in range(MAX_FIX_ATTEMPTS):
     if comp_rc == 0:
         break
     phase(f"Stage 8 — Conditional LaTeX fix after compile (attempt {attempt + 1})")
     await run_conditional_fix("compile", comp_report)
     ver_rc, ver_report = run_cli(skill_dir, course_dir, "verify")
-    asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble")
-    comp_rc, comp_report = run_cli(skill_dir, course_dir, "compile", ["--engine", latex_engine])
+    asm_rc, asm_report = run_cli(skill_dir, course_dir, "assemble", standalone_cli_args)
+    comp_rc, comp_report = run_cli(skill_dir, course_dir, "compile", ["--engine", latex_engine, *standalone_cli_args])
 
 if comp_rc != 0:
     raise RuntimeError(f"course_cli.py compile still failing after {MAX_FIX_ATTEMPTS} fix attempts: {comp_report}")
